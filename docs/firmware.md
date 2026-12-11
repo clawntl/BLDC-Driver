@@ -403,7 +403,7 @@ Each `board.ini` also sets the MCU and what depends on it:
 - `board = genericSTM32G431CB`: the PlatformIO board, i.e. the MCU.
 - `board_build.flash_offset = 0x1000`: the firmware starts after the 4 KB CAN bootloader (`APP_OFFSET` in `include/firmware_layout.h`).
 - `board_upload.maximum_size`: where the firmware must end, the MCU's flash size minus the 2 KB settings page (129024 on the G431CB). The linker gets the space between the offset and that (124,928 bytes), so an oversized build fails at build time (see [Flash layout](#flash-layout)).
-- `custom_no_i2c = yes` on boards without I2C parts.
+- `custom_no_i2c = yes` on boards without I2C parts; `custom_no_lowside = yes` on boards with inline current sense.
 
 `platform` (the pinned STM32 core and toolchain) stays shared in `platformio.ini`, so every board builds with the same versions. Another MCU also needs its clock set-up (`src/clock_config.cpp`), the FDCAN driver (`lib/ACANFD_STM32_G431/`) and the HAL module flags checking.
 
@@ -467,7 +467,7 @@ The host tools need no changes: they show the model name and use the capability 
 
 The firmware must end before the settings page. It checks this at boot and before every save, and prints an error if the image overlaps the settings page. `board_build.flash_offset` and `board_upload.maximum_size` (in each board's `board.ini`) make an oversized build fail at build time, and so does `scripts/firmware_image.py`. Before firmware 1.12 the firmware started at `0x08000000` and had 126 KB.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes; 1.11.0: 110,984 bytes, ~18 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes, 1.11.0: 113,796 bytes). Firmware 1.12.0 gave 4 KB to the CAN bootloader and made up for it: bldc_driver_v02 107,088 bytes, MiniFOC Mk2 100,272 bytes, with 17.4 / 24.1 KB left:
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes; 1.11.0: 110,984 bytes, ~18 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes, 1.11.0: 113,796 bytes). Firmware 1.12.0 gave 4 KB to the CAN bootloader and made up for it: bldc_driver_v02 107,088 bytes, MiniFOC Mk2 100,272 bytes, with 17.4 / 24.1 KB left; 1.12.1: bldc_driver_v02 102,952 bytes, MiniFOC Mk2 97,868 bytes, with 21.5 / 26.4 KB left:
 
 | | Saves (approx.) |
 |---|---|
@@ -475,6 +475,9 @@ What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) 
 | `custom_no_i2c = yes` (both boards' board.ini): the same script also leaves out the Wire library and the library sources that use it (SimpleFOC's `MagneticSensorI2C`, SimpleFOCDrivers' AS5600 and I2C settings storage). The MiniFOC's INA226 is read through I2C1's registers instead (`src/parts/supply_ina226.cpp`, firmware 1.12), without Wire and without blocking the loop. | ~4.5 KB (MiniFOC: 9.8 KB) |
 | `-D PIO_FRAMEWORK_ARDUINO_SERIAL_DISABLED`: no hardware UART and no UART HAL (the console is USB). Firmware before 1.12 used `-D HWSERIAL_NONE`, which kept ~2.9 KB of UART interrupt code. | ~11 KB |
 | `-Wl,--defsym` in `platformio.ini` points SimpleFOC's stepper and hybrid-stepper current sense checks (`CurrentSense::alignStepperDriver`, `alignHybridDriver`), which a BLDC driver never runs, at a stub (`src/hw/simplefoc_trim.cpp`), so their code is dropped. | 2.1 KB |
+| `SystemClock_Config()` (`src/clock_config.cpp`) sets the clocks through the RCC registers instead of `HAL_RCC_OscConfig()` and `HAL_RCC_ClockConfig()` (firmware 1.12.1). Same clock tree and steps as the CubeMX code. | 1.6 KB |
+| The BLDC-Driver v0.2 reads its supply voltage divider (`src/parts/supply_vsens.cpp`) through ADC1's registers instead of `analogRead()`, which brought in most of the ADC HAL (firmware 1.12.1). The ADC is reset and its clock switched off after each burst, as `analogRead()` did. | 2.6 KB |
+| `custom_no_lowside = yes` (MiniFOC Mk2's board.ini; inline current sense): `scripts/skip_unused_lib_sources.py` leaves out SimpleFOC's STM32G4 low-side current sense code (firmware 1.12.1). | 0.8 KB |
 | No `PIO_FRAMEWORK_ARDUINO_NANOLIB_FLOAT_PRINTF`: nothing uses `printf` with `%f` (`Serial.print(float)` has its own code). Don't add `printf("%f")` without putting it back: it would print nothing. | ~5 KB |
 | `parseFloat()` (`include/parse_float.h`) instead of `strtof()` in the consoles: decimal numbers only, no hex floats, inf or nan. | ~5–8 KB |
 | `strtok_r()` instead of `strtok()` in the serial console. newlib's `strtok()` asserts, `assert()` prints with `fprintf(stderr)`, and that brought in stdio and, through the core's `_write()`, the UART HAL. Avoid `printf`/`puts`/`assert` for the same reason (use `Serial.print`). | 8.1 KB |
