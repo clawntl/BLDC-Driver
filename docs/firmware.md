@@ -250,7 +250,7 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 | `MOTOR_INIT_SETTLE_MS` | 10 | Replaces SimpleFOC's 2 × 500 ms waits in `BLDCMotor::init()` |
 | `CURRENT_SENSE_OFFSET_ROUNDS` | 250 | Current-sense offset readings at FOC start, 1 ms apart (SimpleFOC's default is 2000) |
 
-The CAN IDs and bit rate are in [`Firmware/include/can_protocol.h`](../Firmware/include/can_protocol.h). Hardware constants (pins, current-sense gain, `VSENS_CALIBRATION` and so on) are in the board headers, see [Boards](#boards).
+The CAN IDs and bit rates are in [`Firmware/include/can_protocol.h`](../Firmware/include/can_protocol.h). From firmware 1.9 the board also talks CAN FD (5 Mbit/s data phase), answering in whatever format the host uses, see [CAN FD](can-protocol.md#can-fd-protocol-9). Hardware constants (pins, current-sense gain, `VSENS_CALIBRATION` and so on) are in the board headers, see [Boards](#boards).
 
 ## Boards
 

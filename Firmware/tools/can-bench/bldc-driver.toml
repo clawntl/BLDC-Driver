@@ -1,5 +1,5 @@
 # CAN Bench device profile for BLDC-Driver boards (github.com/clawntl/BLDC-Driver),
-# CAN protocol 8 / firmware 1.8 (Firmware/include/can_protocol.h, docs/can-protocol.md).
+# CAN protocol 9 / firmware 1.9 (Firmware/include/can_protocol.h, docs/can-protocol.md).
 # Boards with older firmware (protocol 3+) work too: fields they don't send are skipped,
 # and commands they don't know are answered with a NACK (shown in red in the log).
 #
@@ -11,11 +11,16 @@
 #
 # SAFETY: the motors WILL spin. Clamp them or lift the wheels.
 
-name = "BLDC-Driver (protocol 8)"
+name = "BLDC-Driver (protocol 9)"
 
+# Opened with CAN FD ticked, CAN Bench sends the profile's frames as FD with bit-rate switch
+# and boards with firmware 1.9+ answer in FD (docs/can-protocol.md#can-fd-protocol-9).
+# Opened in classic mode, everything is classic CAN 2.0, as with older firmware.
 [bus]
-bitrate = 1000000            # classic CAN 2.0B, no FD
+bitrate = 1000000
 sample_point = 87.5
+data_bitrate = 5000000       # CAN FD data phase (bit-rate switch), firmware 1.9+
+data_sample_point = 75.0
 
 [nodes]
 range = [1, 15]
@@ -131,7 +136,7 @@ mux = { byte = 0 }
   when = { byte = 1, value = 0 }
   name = "board_info"
   signals = [
-    { name = "caps", byte = 2, type = "u32be", flags = { 0 = "SUPPLY_V", 1 = "INPUT_I" } },
+    { name = "caps", byte = 2, type = "u32be", flags = { 0 = "SUPPLY_V", 1 = "INPUT_I", 2 = "CAN_FD" } },
     { name = "hw_rev", byte = 6, type = "u8" },
   ]
   [[message.variant]]

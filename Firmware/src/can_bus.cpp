@@ -60,16 +60,44 @@ static uint32_t lastStatusSendMs = 0;
 static uint32_t lastBusCheckMs = 0;
 static bool busOffReported = false;
 
+// Format this node sends in: the format of the host's last frame to it.
+static uint8_t txType = CANFDMessage::CAN_DATA;
+static uint32_t lastHostFrameMs = 0;
+static bool formatChanged = false; // print it from pollCAN()
+
+static const char *formatName(uint8_t type) {
+    switch (type) {
+        case CANFDMessage::CANFD_WITH_BIT_RATE_SWITCH: return "CAN FD + bit-rate switch";
+        case CANFDMessage::CANFD_NO_BIT_RATE_SWITCH:   return "CAN FD";
+        default:                                       return "classic CAN";
+    }
+}
+
+static void setTxType(uint8_t type) {
+    if (type == txType) return;
+    txType = type;
+    formatChanged = true;
+}
+
 // Accept only this board's current frame (shared with one other node) and
 // its own command ID.
 void configureAndStartCAN() {
-    // DataBitRateFactor::x1 -> data phase == arbitration phase (we never set BRS,
-    // so only the arbitration-phase sample point below actually matters).
-    ACANFD_STM32_Settings settings(CAN_BIT_RATE, CAN_SAMPLE_POINT, DataBitRateFactor::x1, CAN_SAMPLE_POINT);
+    // Data phase CAN_FD_DATA_FACTOR x the arbitration rate (frames with BRS
+    // only); transmitter delay compensation is set by the library.
+    ACANFD_STM32_Settings settings(CAN_BIT_RATE, CAN_SAMPLE_POINT_PERMILLE / 10, CAN_FD_DATA_FACTOR, CAN_FD_DATA_SAMPLE_POINT);
     settings.mModuleMode = ACANFD_STM32_Settings::NORMAL_FD;
     settings.mNonMatchingStandardFrameReception = ACANFD_STM32_FilterAction::REJECT;
 
-    if (!settings.mBitSettingOk) {
+    // The library takes whole percent; set the arbitration segments for an
+    // exact 87.5 % (what the other nodes use).
+    {
+        const uint32_t tq = 1 + settings.mArbitrationPhaseSegment1 + settings.mArbitrationPhaseSegment2;
+        settings.mArbitrationPhaseSegment1 = tq * CAN_SAMPLE_POINT_PERMILLE / 1000 - 1;
+        settings.mArbitrationPhaseSegment2 = tq - 1 - settings.mArbitrationPhaseSegment1;
+        settings.mArbitrationSJW = settings.mArbitrationPhaseSegment2;
+    }
+
+    if (!settings.mBitSettingOk || settings.checkBitSettingConsistency() != 0) {
         Serial.println("CAN bit rate/sample point could not be matched within tolerance!");
     }
 
@@ -82,6 +110,10 @@ void configureAndStartCAN() {
     Serial.print(settings.actualArbitrationBitRate());
     Serial.print(" bit/s, sample point: ");
     Serial.print(settings.arbitrationSamplePointFromBitStart());
+    Serial.print(" %; CAN FD data: ");
+    Serial.print(settings.actualDataBitRate());
+    Serial.print(" bit/s, ");
+    Serial.print(settings.dataSamplePointFromBitStart());
     Serial.println(" %");
     Serial.print("CAN node ");
     Serial.print(activeSettings().nodeId);
@@ -108,7 +140,7 @@ static void sendFrame(const uint8_t *data, uint8_t len, uint32_t canID) {
     CANFDMessage txMsg;
     txMsg.id   = canID;
     txMsg.ext  = false;
-    txMsg.type = CANFDMessage::CAN_DATA; // classic (non-FD) data frame
+    txMsg.type = (CANFDMessage::Type)txType; // the host's format
     txMsg.len  = len;
     memcpy(txMsg.data, data, len);
 
@@ -546,6 +578,13 @@ static void handleFrame(const CANFDMessage &rxMsg) {
     // Only standard (non-extended) ID messages are used by this protocol.
     if (rxMsg.ext) return;
 
+    // Answer in the host's format. (The current frame ID is shared with one
+    // other node, but only the host sends it.)
+    if (rxMsg.id == currentFrameCanId() || rxMsg.id == commandCanId()) {
+        lastHostFrameMs = millis();
+        setTxType(rxMsg.type);
+    }
+
     if (rxMsg.id == currentFrameCanId()) {
         // Exactly two floats expected; anything shorter would leave stale
         // bytes in rxMsg.data.
@@ -604,6 +643,16 @@ void pollCAN() {
     }
 
     const uint32_t now = millis();
+    // A host gone quiet may have been replaced by a classic-only one.
+    if (txType != CANFDMessage::CAN_DATA && now - lastHostFrameMs >= CAN_FD_FALLBACK_MS) {
+        setTxType(CANFDMessage::CAN_DATA);
+    }
+    if (formatChanged) {
+        formatChanged = false;
+        Serial.print("CAN: sending ");
+        Serial.println(formatName(txType));
+    }
+
     if (now - lastStatusSendMs >= CAN_STATUS_INTERVAL_MS) {
         lastStatusSendMs = now;
         sendStatus();
@@ -625,6 +674,8 @@ void discardPendingCAN() {
         Serial.println(" CAN frame(s) received during FOC start");
     }
 }
+
+const char *canTxFormat() { return formatName(txType); }
 
 bool canBusOff() {
     return can_started && fdcan1.getStatus().isBusOff();

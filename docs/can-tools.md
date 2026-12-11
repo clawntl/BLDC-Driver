@@ -1,6 +1,6 @@
 # CAN tools
 
-Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 8 (firmware 1.8). It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
+Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 9 (firmware 1.9). Open the adapter with CAN FD ticked (data 5 Mbit/s, 75 %, the profile's **Apply** sets it) to talk CAN FD with boards on firmware 1.9+; opened in classic mode it works with every firmware. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
 
 > [!CAUTION]
 > The motors **will** spin. Clamp them or lift the wheels before you start FOC or run a test.
