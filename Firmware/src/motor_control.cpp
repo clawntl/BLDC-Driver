@@ -18,6 +18,7 @@
 #include "motor_config.h"
 #include "board_settings.h"
 #include "cogging.h"
+#include "motor_id.h"
 
 static SPIClass SPI_1(SPI1_MOSI, SPI1_MISO, SPI1_SCK);
 
@@ -175,6 +176,8 @@ static void printDRV8316Status() {
 	Serial.println(lock);
 }
 
+static void applyMotorSettings(const BoardSettings &s);
+
 void setupFOC() {
     // initialise magnetic sensor hardware
     encoderInit(&SPI_1);
@@ -200,15 +203,11 @@ void setupFOC() {
     delay(100);
     printDRV8316Status();
 
-    motor.current_limit = MOTOR_CURRENT_LIMIT;
-
     current_sense.linkDriver(&driver);
 
     // Link driver to the motor
     motor.linkDriver(&driver);
 
-    // aligning voltage
-    motor.voltage_sensor_align = MOTOR_VOLTAGE_SENSOR_ALIGN;
     // FOC modulation: Space Vector PWM gets 15% more voltage to the motor
     // than Sine PWM from the same supply (see MOTOR_VOLTAGE_LIMIT).
     motor.foc_modulation = FOCModulationType::SpaceVectorPWM;
@@ -223,6 +222,7 @@ void setupFOC() {
     const BoardSettings &cfg = activeSettings();
     direction_sign = cfg.invertDirection ? -1.0f : 1.0f;
     applyCurrentLoopSettings(cfg);
+    applyMotorSettings(cfg);
     if (cfg.calibrationValid) {
         motor.sensor_direction    = static_cast<Direction>(cfg.sensorDirection);
         motor.zero_electric_angle = cfg.zeroElectricAngle;
@@ -238,11 +238,23 @@ void setupFOC() {
     }
 }
 
-static bool startFOC() {
-    // Not running yet: make sure nothing stale gets applied on the first move().
-    target_current = 0;
-    const uint32_t t0 = millis();
+// Motor settings that are used from the next start (or, for the current
+// limit, at once through setTargetCurrent()).
+static void applyMotorSettings(const BoardSettings &s) {
+    motor.pole_pairs = s.polePairs;
+    motor.current_limit = s.currentLimit;
+    // At most MOTOR_ALIGN_CURRENT, so a low-resistance motor isn't overloaded.
+    motor.voltage_sensor_align = min(MOTOR_VOLTAGE_SENSOR_ALIGN, s.phaseResistance * MOTOR_ALIGN_CURRENT);
+}
 
+static void forgetAlignment() {
+    motor.sensor_direction = Direction::UNKNOWN;
+    motor.zero_electric_angle = NOT_SET;
+    current_sense.skip_align = false;
+    calibration_used = false;
+}
+
+bool startMotorHardware() {
     // Write the DRV8316 registers again. If the board booted on USB power
     // alone, the DRV8316 had no supply when setupFOC() configured it, so it
     // would otherwise run with its defaults (buck, over-current, slew).
@@ -256,13 +268,11 @@ static bool startFOC() {
         applySupplyVoltage(tracked_supply, false);
     }
 
-    const uint32_t t1 = millis();
     if (!motor.init()) {
         Serial.println("Motor init failed!");
         sendError(ERR_MOTOR_INIT);
         return false;
     }
-    const uint32_t t2 = millis();
 
     // Some supply sensors share the ADC with the current sense and have to
     // know when it has taken over (see hw/supply.h).
@@ -275,9 +285,29 @@ static bool startFOC() {
         sendError(ERR_CURRENT_SENSE);
         return false;
     }
-    const uint32_t t3 = millis();
     // link the current sense to the motor
     motor.linkCurrentSense(&current_sense);
+    return true;
+}
+
+void stopMotorHardware() {
+    motor.disable();
+}
+
+static bool startFOC() {
+    // Not running yet: make sure nothing stale gets applied on the first move().
+    target_current = 0;
+    const uint32_t t0 = millis();
+
+    // The motor as the pending settings have it (e.g. just identified with
+    // `motor id`). A changed motor clears the pending alignment: then align
+    // again instead of using the one loaded at boot.
+    const BoardSettings &p = pendingSettings();
+    applyMotorSettings(p);
+    if (calibration_used && !p.calibrationValid) forgetAlignment();
+
+    if (!startMotorHardware()) return false;
+    const uint32_t t3 = millis();
 
     // align encoder (skipped if a stored alignment was loaded) and start FOC.
     // On failure SimpleFOC disables the motor itself.
@@ -294,12 +324,8 @@ static bool startFOC() {
     const uint32_t t4 = millis();
     Serial.print(F("Motor ready. FOC start took "));
     Serial.print(t4 - t0);
-    Serial.print(F(" ms: DRV8316 config "));
-    Serial.print(t1 - t0);
-    Serial.print(F(", motor init "));
-    Serial.print(t2 - t1);
-    Serial.print(F(", current sense "));
-    Serial.print(t3 - t2);
+    Serial.print(F(" ms: power stage and current sense "));
+    Serial.print(t3 - t0);
     Serial.print(F(", initFOC "));
     Serial.print(t4 - t3);
     Serial.println(current_sense.skip_align ? F(" (stored alignment, checks skipped)") : F(""));
@@ -317,6 +343,12 @@ static void runStartRequest() {
     // Don't start on an empty battery: a balancing robot would then have to
     // stop again almost at once. A running motor is never stopped for the
     // battery (see battery.h), only this start is refused.
+    if (MotorId::running()) {
+        Serial.println("Not starting FOC: motor identification running (`motor abort`)");
+        sendStartResult(false);
+        return;
+    }
+
     bool ok;
     if (!Battery::startAllowed()) {
         Serial.print("Not starting FOC: battery ");
@@ -352,7 +384,8 @@ void requestStartFOC() {
 void setTargetCurrent(float amps) {
     if (!std::isfinite(amps)) return; // ignore NaN / Inf
     Cogging::noteHostCurrent(amps);   // a real command aborts an anti-cogging calibration
-    target_current = direction_sign * constrain(amps, -MOTOR_CURRENT_LIMIT, MOTOR_CURRENT_LIMIT);
+    const float limit = pendingSettings().currentLimit; // applies at once
+    target_current = direction_sign * constrain(amps, -limit, limit);
     lastCommandMs = millis();
     if (command_timed_out) {
         command_timed_out = false;
@@ -387,6 +420,9 @@ static void pollDriverStatus() {
 
 void motorControlLoop() {
     if (start_requested) runStartRequest();
+
+    // Motor identification runs the power stage itself, in place of FOC.
+    if (MotorId::running()) { MotorId::update(); return; }
 
     if (!foc_running) return;
 

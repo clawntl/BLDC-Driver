@@ -15,6 +15,7 @@
 #include "dfu.h"
 #include "cogging.h"
 #include "battery.h"
+#include "motor_id.h"
 
 #include <IWatchdog.h>
 #include <cmath>
@@ -353,6 +354,29 @@ static void handleSetParam(const CANFDMessage &rxMsg) {
             replySetParam(param, CONFIG_OK, field);
             return;
         }
+        // The motor: pending (kept by CMD_SAVE); see PARAM_POLE_PAIRS.
+        case PARAM_POLE_PAIRS: {
+            const long pp = lroundf(v);
+            if (!validPolePairs((int)pp)) { replySetParam(param, CONFIG_ERR_BAD_VALUE, p.polePairs); return; }
+            setPolePairs(p, (uint8_t)pp);
+            replySetParam(param, CONFIG_OK, p.polePairs);
+            return;
+        }
+        case PARAM_PHASE_RESISTANCE:
+        case PARAM_PHASE_INDUCTANCE:
+        case PARAM_MOTOR_KV:
+        case PARAM_CURRENT_LIMIT: {
+            float &field = param == PARAM_PHASE_RESISTANCE ? p.phaseResistance
+                         : param == PARAM_PHASE_INDUCTANCE ? p.phaseInductance
+                         : param == PARAM_MOTOR_KV ? p.kv : p.currentLimit;
+            const bool ok = param == PARAM_PHASE_RESISTANCE ? validResistance(v)
+                          : param == PARAM_PHASE_INDUCTANCE ? validInductance(v)
+                          : param == PARAM_MOTOR_KV ? validKv(v) : validCurrentLimit(v);
+            if (!ok) { replySetParam(param, CONFIG_ERR_BAD_VALUE, field); return; }
+            field = v;
+            replySetParam(param, CONFIG_OK, field);
+            return;
+        }
         default:
             replySetParam(param, CONFIG_ERR_UNKNOWN, 0);
             return;
@@ -375,6 +399,11 @@ static void handleGetParam(const CANFDMessage &rxMsg) {
         case PARAM_COG_COMP:             v = p.cogComp; break;
         case PARAM_BATTERY_CELLS:        v = p.batteryCells; break;
         case PARAM_BATTERY_TYPE:         v = p.batteryType; break;
+        case PARAM_POLE_PAIRS:           v = p.polePairs; break;
+        case PARAM_PHASE_RESISTANCE:     v = p.phaseResistance; break;
+        case PARAM_PHASE_INDUCTANCE:     v = p.phaseInductance; break;
+        case PARAM_MOTOR_KV:             v = p.kv; break;
+        case PARAM_CURRENT_LIMIT:        v = p.currentLimit; break;
         default:                         status = CONFIG_ERR_UNKNOWN; break;
     }
     uint8_t frame[7] = { CMD_GET_PARAM, param, status };
@@ -492,6 +521,22 @@ static void handleCogging(const CANFDMessage &rxMsg) {
     sendFrame(frame, sizeof(frame), telemetryCanId());
 }
 
+static void handleMotorId(const CANFDMessage &rxMsg) {
+    const uint8_t op = rxMsg.len >= 2 ? rxMsg.data[1] : MID_STATUS;
+    if (!MotorId::kBuilt || op > MID_ABORT) { // not built (-D MOTOR_ID=0) / unknown op
+        const uint8_t nack[3] = { CMD_NACK, CMD_MOTOR_ID, CONFIG_ERR_UNKNOWN };
+        sendFrame(nack, sizeof(nack), telemetryCanId());
+        return;
+    }
+    uint8_t status = CONFIG_OK;
+    if (op == MID_START && !MotorId::start()) status = CONFIG_ERR_BUSY;
+    if (op == MID_ABORT) MotorId::abort();
+    const MotorId::Step st = MotorId::step();
+    const uint8_t frame[5] = { CMD_MOTOR_ID, op, status, (uint8_t)st,
+                               st == MotorId::Step::Failed ? (uint8_t)MotorId::failure() : MotorId::progress() };
+    sendFrame(frame, sizeof(frame), telemetryCanId());
+}
+
 static void handleCommandMessage(const CANFDMessage &rxMsg) {
     if (rxMsg.len < 1) return;
 
@@ -521,6 +566,9 @@ static void handleCommandMessage(const CANFDMessage &rxMsg) {
             break;
         case CMD_COGGING:
             handleCogging(rxMsg);
+            break;
+        case CMD_MOTOR_ID:
+            handleMotorId(rxMsg);
             break;
         case CMD_SAVE:
             if (firmwareOverlapsSettings()) {

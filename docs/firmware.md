@@ -70,6 +70,10 @@ From then on, the stored sensor direction and zero electric angle are used, and 
 > [!WARNING]
 > If you remount the motor, magnet or encoder, run `cal clear` and then `save`. Otherwise FOC runs with the wrong electrical angle.
 
+### Another motor (optional)
+
+The board starts with an iFlight GM3506's values (11 pole pairs, 2.8 Ω). For any other motor, run `motor id` once before the first `start`, then `save`. See [Motor](#motor-firmware-111).
+
 ## Serial console reference (`driver`)
 
 The console runs at 115200 baud. Lines end in LF or CR, and commands are case-insensitive.
@@ -84,13 +88,20 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `set curp <V/A>` | Current loop P (default 3). Applies at once |
 | `set curi <V/(A·s)>` | Current loop I (default 300). Applies at once |
 | `set curtf <ms>` | Current filter time constant, in ms (default 0.53). Applies at once |
-| `set cells 2-5\|off` | Battery cells in series; `off` = not set, no battery checks (the default). Applies at once |
-| `set battery lipo\|lihv\|liion` | Battery type (default `lipo`). Applies at once |
+| `set cells 2-5\|off` | Battery cells in series (default `off`). Applies at once |
+| `set battery lipo\|lihv\|liion\|dc\|off` | Power source: a battery type; `dc` = a DC power supply; `off` = not set (the default). No battery checks for `dc` and `off`. Applies at once |
 | `battery` | Battery state and the pack voltage of each threshold |
+| `motor` | The last motor identification's results |
+| `motor id` | Identify the motor: resistance, inductance, pole pairs and Kv (~20 s; FOC not started since boot, wheel free). See [Motor](#motor-firmware-111) |
+| `motor abort` | Stop an identification |
+| `set pp <n>` | Motor pole pairs (default 11). Used from the next start; a change also clears the stored alignment and the anti-cogging table |
+| `set r <Ω>` / `set l <mH>` / `set kv <rpm/V>` | Motor phase resistance / inductance / Kv (what `motor id` measures) |
+| `set ilimit <A>` | Current limit (default 2 A). Applies at once |
 | `led test` | RGB LEDs (MiniFOC Mk2): each LED red, green, blue and white in turn, 1 s per step, to check the chain and colour order by eye |
 | `led <r> <g> <b>` / `led auto` | RGB LEDs: hold one colour (0-255 each, scaled by `RGB_LED_BRIGHTNESS`) until `led auto`; not saved |
 | `cur` | Show the current loop in use and the FOC loop rate |
 | `cur defaults` | Current loop back to the defaults (applies at once) |
+| `cur auto` | Current loop from the motor's R and L: P = L / 2 ms, I = R / 2 ms (applies at once) |
 | `cal store` | Keep this boot's FOC alignment (FOC must already be running) |
 | `cal clear` | Forget the stored alignment |
 | `cog` | Anti-cogging status |
@@ -105,11 +116,13 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `reboot` | Reset the MCU |
 | `dfu` | Reboot into the USB DFU bootloader |
 
-`set` and `cal` only change the **pending** settings. Nothing takes effect until `save`, with three exceptions that also apply at once: the current loop (`set curp/curi/curtf`, `cur defaults`), so it can be tuned on a running motor; anti-cogging on/off; and the battery (`set cells`, `set battery`). `save` keeps them, and `revert` goes back to the saved values. The same parameters can be set over CAN (`PARAM_CURRENT_*`, `PARAM_COG_COMP`, `PARAM_BATTERY_*`; see the [CAN protocol](can-protocol.md)).
+`set` and `cal` only change the **pending** settings. Nothing takes effect until `save`, with some exceptions that also apply at once: the current loop (`set curp/curi/curtf`, `cur defaults`, `cur auto`), so it can be tuned on a running motor; anti-cogging on/off; the battery (`set cells`, `set battery`); and the current limit. The motor's pole pairs are used from the next `start`, also before `save`. `save` keeps them all, and `revert` goes back to the saved values. The same parameters can be set over CAN (`PARAM_CURRENT_*`, `PARAM_COG_COMP`, `PARAM_BATTERY_*`, `PARAM_POLE_PAIRS` … `PARAM_CURRENT_LIMIT`; see the [CAN protocol](can-protocol.md)).
 
 ### Current loop
 
 The board runs SimpleFOC's FOC current control: a PI controller per axis turns the error between the commanded and the measured current into a voltage. Its defaults (P = 3 V/A, I = 300 V/(A·s), filter 0.53 ms) suit low-resistance motors. On a higher-resistance gimbal motor the loop is slow: with R = 2.8 Ω per phase (GM3506; its datasheet's 5.6 Ω is line-to-line) the actual current follows a step in the command with a time constant of roughly (R + P) / I ≈ 20 ms, and it falls behind whenever the motor speeds up, because the back-EMF rises faster than the integral can follow. A balancing robot sees that as torque lag.
+
+**From the motor (firmware 1.11).** `motor id` sets P = L / τ and I = R / τ with τ = 2 ms (`CURRENT_LOOP_AUTO_TAU`); `cur auto` does the same from the stored R and L. The PI controller's zero then cancels the motor's own L/R time constant, and the loop follows a step with time constant τ. On the GM3506 that gives P ≈ 0.12, I ≈ 1440. The values can still be changed by hand afterwards.
 
 Raising **I** speeds the loop up roughly in proportion; that's the main knob. **P** adds a direct response, but too much for the motor's inductance and the FOC loop rate makes it ring. A starting point for a 5–6 Ω motor is P = 3 and I = 1500–3000 (about 3–6 ms). Check the FOC loop rate with `cur`: keep the loop's response well below it (I / (R + P) under about a tenth of the loop rate in rad/s). Settings saved by firmware 1.0–1.3 are kept when updating; the current loop then starts at the defaults.
 
@@ -121,12 +134,14 @@ The drivers use **Space Vector PWM**. The PWM scaling follows the **live supply 
 
 **Motor voltage.** The most the motor gets on the q axis without distortion is the range / √3. That's also the current loop's output limit.
 
-| Supply | q-axis voltage | GM3506 (Ke ≈ 0.036 V/(rad/s)): no-current speed | full 1.5 A up to (R = 2.8 Ω) |
+| Supply | q-axis voltage | GM3506 (Ke ≈ 0.042 V/(rad/s), measured with `motor id`): no-current speed | full 1.5 A up to (R = 2.87 Ω) |
 |---|---|---|---|
-| 12.6 V (3S full) | 6.7 V | ~185 rad/s | ~70 rad/s |
-| 11.1 V (3S nominal) | 5.9 V | ~164 rad/s | ~47 rad/s |
-| 9.6 V (EBS-SBR cutoff) | 5.1 V | ~142 rad/s | ~25 rad/s |
-| Firmware 1.4 (Sine PWM, fixed 10 V) | 5.0 V | ~137 rad/s | ~20 rad/s |
+| 12.6 V (3S full) | 6.7 V | ~160 rad/s | ~57 rad/s |
+| 11.1 V (3S nominal) | 5.9 V | ~140 rad/s | ~38 rad/s |
+| 9.6 V (EBS-SBR cutoff) | 5.1 V | ~121 rad/s | ~19 rad/s |
+| Firmware 1.4 (Sine PWM, fixed 10 V) | 5.0 V | ~119 rad/s | ~17 rad/s |
+
+(Before firmware 1.11 this table used Ke ≈ 0.036, an estimate, and gave speeds ~15 % higher. A free GM3506 wheel tops out at 134 rad/s at 11.4 V, which matches 0.042.)
 
 **Why it changed.** Sine PWM centres the phases on half the range and can only reach range / 2. Firmware 1.4 also scaled the PWM by the supply measured at boot, so as the battery ran down the real voltages fell below the commanded ones. The serial console's `status` shows the supply in use and the motor voltage.
 
@@ -169,6 +184,8 @@ battery            # check: the state and the thresholds as pack voltages
 save
 ```
 
+A board powered from a **DC supply** (a bench supply, or another application's DC rail) has no battery to check: `set battery dc` (and `save`) says so, and the battery checks, flags and the low-battery start refusal stay off. `set battery off` goes back to not set, the default, which also checks nothing. The checks only run with a battery type **and** a cell count set.
+
 The board compares the supply voltage with the battery's per-cell thresholds times the cell count:
 
 | Type | Absolute minimum | Safe cutoff | Storage | Full charge |
@@ -179,7 +196,8 @@ The board compares the supply voltage with the battery's per-cell thresholds tim
 
 | State | When | What happens |
 |---|---|---|
-| not set | `set cells off` (the default) | No checks |
+| not set | The default (`set battery off`), or no cell count | No checks |
+| DC supply | `set battery dc` | No checks |
 | no battery | Below 1.5 V per cell, e.g. the board runs from USB | No flags; FOC may start |
 | OK | Between the cutoff and full charge | — |
 | LOW | Below the safe cutoff | `BATTERY_LOW` flag in the heartbeat. **FOC won't start** (`ERR_BATTERY_LOW`) |
@@ -190,7 +208,7 @@ The board compares the supply voltage with the battery's per-cell thresholds tim
 - **Messages.** Each state change is also printed on USB serial, for example `Battery: 3S LiPo, 9.84 V (3.28 V/cell), LOW (below the safe cutoff; FOC won't start)`.
 - **Filtering.** The voltage is filtered over 2 s (`BATTERY_FILTER_S`), so the short sag when the motors accelerate doesn't count. A flag only clears once the voltage is 0.05 V per cell back past its threshold (`BATTERY_HYSTERESIS_V_PER_CELL`), so a voltage sitting on a threshold doesn't make it flicker.
 - **Voltage under load.** The voltage sags under load and recovers at rest, so a pack near its cutoff can read LOW while driving and OK again when stopped. The thresholds are meant for the resting voltage.
-- **Updating from 1.7.** A board updated from 1.7 keeps its settings, with the battery not set.
+- **Updating.** A board updated from 1.7 keeps its settings, with the battery not set. From 1.8–1.10, a board with a cell count set keeps its battery; one without becomes "not set" (before 1.11 the type said LiPo even then).
 
 **Bench test.** With a lab supply instead of the battery, set the board to `cells 3` and `battery lipo`. Turn the supply down slowly while watching `battery` or the heartbeat flags:
 - LOW below 9.9 V, CRITICAL below 9.0 V;
@@ -198,6 +216,46 @@ The board compares the supply voltage with the battery's per-cell thresholds tim
 - MISMATCH above 12.98 V.
 
 Each change takes a couple of seconds to show, because of the 2 s filter. `start` while LOW is refused.
+
+### Motor (firmware 1.11)
+
+Each board keeps its motor's values in its settings: pole pairs, phase resistance R, phase inductance L, Kv and the current limit. A new board has an iFlight GM3506's (11 pole pairs, 2.8 Ω, L and Kv not measured, 2 A). For another motor, let the board measure it:
+
+```text
+reboot             # only if FOC has been started since boot
+motor id           # ~20 s; the motor must be free to turn (it spins up to 25 rad/s)
+save               # keeps the results (revert discards them)
+start              # then `cal store` + `save` if the alignment was cleared
+```
+
+Or over CAN: **Identify motor…** in CAN Bench's Settings window, or [`CMD_MOTOR_ID`](can-protocol.md#motor-identification-cmd_motor_id-protocol-10).
+
+| Step | How | Takes |
+|---|---|---|
+| 1. Resistance | A d-axis voltage at a fixed angle (the rotor lines up with it) is raised until 1 A flows (at most half the current limit, `MOTOR_ID_CURRENT`) or the voltage limit is reached, held, then halved and held. R = ΔV / ΔI between the two, so the driver's dead time and voltage drops cancel out | ~3 s |
+| 2. Inductance | A 2 kHz sine on top of the lower voltage. Its current gives the impedance \|Z\| = √(R² + (ωL)²) | 0.5 s (a short beep) |
+| 3. Pole pairs | The voltage's angle is turned 3 electrical turns forwards and back, and the rotor follows: pole pairs = 3 / the encoder's turns. This also finds the sensor direction and zero electric angle, the alignment `start` would find | ~8 s |
+| 4. Kv | With that alignment, a q-axis voltage spins the rotor up to 10 rad/s, then 25 rad/s. The back-EMF is the voltage not taken up by R and L; its rise with speed is the flux linkage | ~6 s |
+
+**Results.** They go into the pending settings, and the current loop is set from R and L (see [Current loop](#current-loop)). `motor` shows them again:
+
+```text
+Motor ID: done
+  R 2.875 ohm per phase (1.58 V 0.443 A, 3.16 V 0.993 A)
+  L 0.239 mH per phase (|Z| 4.16 ohm at 2 kHz)
+  Pole pairs 11 (11.08), sensor direction 1, zero electric angle 2.4532
+  Kv 131.3 rpm/V, flux linkage 3.817 mWb, torque constant 0.0630 N m/A
+  Current limit 2.00 A (`set ilimit`); this supply drives at most 2.11 A through it at standstill
+  Current loop from R and L: P 0.120, I 1437.4
+```
+
+- **Alignment and anti-cogging.** If the pole pairs changed, or the measured alignment differs from the stored one by more than 0.2 electrical rad (another motor, or the magnet moved), the stored alignment and the anti-cogging table are cleared (pending until `save`). The next `start` aligns again; keep it with `cal store`, and recalibrate anti-cogging. The same happens when `set pp` changes the pole pairs.
+- **Current limit.** It is your choice: `motor id` doesn't change it. It reports the most current the supply can drive through the motor at standstill (the q-axis voltage / R); above that the limit makes no difference. The limit can be set up to 90 % of the board's current sense range (2.47 A on the BLDC-Driver v0.2, 8 A on the MiniFOC Mk2).
+- **What uses the values.** Pole pairs: FOC, from the next `start`. R: the alignment voltage (at most R × 1.2 A, so a low-resistance motor isn't overloaded) and the anti-cogging lead. R and L: `cur auto`. Kv is reported for reference.
+- **Conventions.** R and L are **per phase** (half the line-to-line value a meter shows). Kv is SimpleFOC's (rpm per volt, `KV_rating`): Kv = 60 / (2π √3 λ × pole pairs), with λ the flux linkage. The torque constant is 1.5 × pole pairs × λ, in N·m per amp of q-axis current.
+- **Failures** are reported with a reason: no current (motor not connected?), inconsistent readings (current sense?), the encoder saw no movement (rotor blocked?), the rotor didn't follow the field evenly (load on the wheel?), test speed not reached, or over 1.5 × the current limit.
+- **Updating from 1.10.** A board updated from an older firmware keeps its settings, with the motor at the GM3506 defaults: it behaves as before.
+- Known motors and their measured values: [docs/motors.md](motors.md).
 
 ## Runtime behaviour
 
@@ -253,12 +311,15 @@ The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; D
 
 | Define | Default | Description |
 |---|---|---|
-| `MOTOR_POLE_PAIRS` | 11 | Rotor pole pairs. **Set this for your motor** |
-| `MOTOR_CURRENT_LIMIT` | 2.0 A | Commanded current clamp |
+| `MOTOR_POLE_PAIRS` / `MOTOR_PHASE_RESISTANCE` | 11 / 2.8 Ω | The motor values a board starts with (GM3506). Each board keeps its own in its settings: `motor id` or `set pp/r/l/kv`, see [Motor](#motor-firmware-111) |
+| `MOTOR_PHASE_INDUCTANCE` / `MOTOR_KV` | 0 / 0 | Not measured by default |
+| `MOTOR_CURRENT_LIMIT` | 2.0 A | Default current limit (`set ilimit`); the most it can be set to is `MOTOR_CURRENT_LIMIT_MAX` (8 A) and 90 % of the board's current sense range |
+| `MOTOR_ID_CURRENT` / `MOTOR_ID_SPEED_LOW` / `_HIGH` | 1 A / 10 / 25 rad/s | Motor identification: its largest current (at most half the limit) and the Kv test speeds |
+| `CURRENT_LOOP_AUTO_TAU` | 2 ms | Current loop time constant `motor id` and `cur auto` set: P = L / τ, I = R / τ |
 | `MOTOR_VOLTAGE_LIMIT` | 12.0 V | Cap on the phase voltage range (driver.voltage_limit). With a 3S pack the duty limit below applies instead |
 | `MOTOR_MAX_DUTY` | 0.92 | Largest PWM duty: the phase voltage range is this × the supply, followed live. Leaves low-side on-time for the DRV8316's current sense |
 | `SUPPLY_TRACK_INTERVAL_MS` / `SUPPLY_TRACK_FILTER_S` | 20 ms / 0.5 s | How the supply voltage is followed while FOC runs |
-| `MOTOR_VOLTAGE_SENSOR_ALIGN` | 3.0 V | Voltage used during sensor alignment |
+| `MOTOR_VOLTAGE_SENSOR_ALIGN` / `MOTOR_ALIGN_CURRENT` | 3.0 V / 1.2 A | Voltage used during sensor alignment: at most this, and at most R × the current |
 | `MOTOR_VOLTAGE_POWER_SUPPLY` | 12.0 V | Fallback when the VIN measurement is out of range |
 | `SUPPLY_VOLTAGE_MIN` / `_MAX` | 6 / 30 V | Sanity window for the measured VIN |
 | `BATTERY_FILTER_S` / `BATTERY_SAMPLE_INTERVAL_MS` | 2 s / 50 ms | Filter on the supply voltage for the battery checks |
@@ -394,7 +455,7 @@ Settings live in the **last 2 KB flash page** (0x0801F800), so the firmware imag
 
 `board_upload.maximum_size = 129024` (in each board's `board.ini`) makes a build that would overlap the settings page fail at build time.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes, ~25 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes):
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes; 1.11.0: 110,984 bytes, ~18 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes, 1.11.0: 113,796 bytes):
 
 | | Saves (approx.) |
 |---|---|
@@ -404,6 +465,7 @@ What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) 
 | No `PIO_FRAMEWORK_ARDUINO_NANOLIB_FLOAT_PRINTF`: nothing uses `printf` with `%f` (`Serial.print(float)` has its own code). Don't add `printf("%f")` without putting it back: it would print nothing. | ~5 KB |
 | `parseFloat()` (`include/parse_float.h`) instead of `strtof()` in the consoles: decimal numbers only, no hex floats, inf or nan. | ~5–8 KB |
 | `strtok_r()` instead of `strtok()` in the serial console. newlib's `strtok()` asserts, `assert()` prints with `fprintf(stderr)`, and that brought in stdio and, through the core's `_write()`, the UART HAL. Avoid `printf`/`puts`/`assert` for the same reason (use `Serial.print`). | 8.1 KB |
+| Optional: `-D MOTOR_ID=0` (build_flags) leaves motor identification out. `motor id` and `CMD_MOTOR_ID` then answer that it isn't built; the motor settings (`set pp/r/l/kv/ilimit`) stay. | ~5.3 KB |
 | Optional: `-D ANTI_COGGING=0` (build_flags) leaves the anti-cogging calibration and compensation out. The CAN and USB cogging commands then answer that it isn't built (`CMD_COGGING` and `PARAM_COG_COMP` get `CONFIG_ERR_UNKNOWN`), and a table already stored on the board is kept. | ~7 KB flash, ~15 KB RAM |
 
 ## Bench-test firmware (`motor_test`)

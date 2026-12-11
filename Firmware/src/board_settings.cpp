@@ -9,6 +9,7 @@
 #include "can_protocol.h"
 #include "cogging.h"
 #include "battery.h"
+#include "hw/current_sense.h"
 
 namespace {
 
@@ -16,7 +17,7 @@ namespace {
 // changes shape: an old page then fails validation and the board reports
 // itself unconfigured, instead of misreading stale bytes.
 constexpr uint32_t SETTINGS_MAGIC   = 0x53425244; // "SBRD"
-constexpr uint16_t SETTINGS_VERSION = 4;
+constexpr uint16_t SETTINGS_VERSION = 5;
 
 struct StoredSettings {
     uint32_t      magic;
@@ -26,65 +27,22 @@ struct StoredSettings {
     uint32_t      crc;       // CRC-32 of every byte before this field
 };
 
-// Layout 1 (firmware 1.0-1.3): BoardSettings without the current loop. Read
-// so that updating the firmware keeps a board's node ID and alignment.
-struct BoardSettingsV1 {
-    uint8_t nodeId;
-    bool    invertDirection;
-    bool    calibrationValid;
-    int8_t  sensorDirection;
-    float   zeroElectricAngle;
+// Older layouts, still read so that updating the firmware keeps a board's
+// settings. Each layout's settings are the start of the next one's, at the
+// same offsets (new fields were only ever added at the end, or in padding),
+// so a page from an older firmware is read by copying its settings bytes
+// over the defaults. The stored size is the whole record, CRC included.
+struct OldLayout { uint16_t version, storedSize, settingsBytes; };
+constexpr OldLayout OLD_LAYOUTS[] = {
+    { 4, 36, 23 }, // firmware 1.8-1.10: up to the battery type
+    { 3, 36, 21 }, // 1.7: up to anti-cogging on/off
+    { 2, 32, 20 }, // 1.4-1.6: up to the current loop
+    { 1, 20,  8 }, // 1.0-1.3: node ID, invert, alignment
 };
-struct StoredSettingsV1 {
-    uint32_t        magic;
-    uint16_t        version;
-    uint16_t        size;
-    BoardSettingsV1 settings;
-    uint32_t        crc;
-};
-static_assert(sizeof(StoredSettingsV1) == 20, "layout 1 must match what firmware 1.0-1.3 wrote");
-
-// Layout 2 (firmware 1.4-1.6): without cogComp.
-struct BoardSettingsV2 {
-    uint8_t nodeId;
-    bool    invertDirection;
-    bool    calibrationValid;
-    int8_t  sensorDirection;
-    float   zeroElectricAngle;
-    float   currentP;
-    float   currentI;
-    float   currentTf;
-};
-struct StoredSettingsV2 {
-    uint32_t        magic;
-    uint16_t        version;
-    uint16_t        size;
-    BoardSettingsV2 settings;
-    uint32_t        crc;
-};
-static_assert(sizeof(StoredSettingsV2) == 32, "layout 2 must match what firmware 1.4-1.6 wrote");
-
-// Layout 3 (firmware 1.7): without the battery. (The battery fields fit in
-// what was padding, so the size is the same; the version tells them apart.)
-struct BoardSettingsV3 {
-    uint8_t nodeId;
-    bool    invertDirection;
-    bool    calibrationValid;
-    int8_t  sensorDirection;
-    float   zeroElectricAngle;
-    float   currentP;
-    float   currentI;
-    float   currentTf;
-    uint8_t cogComp;
-};
-struct StoredSettingsV3 {
-    uint32_t        magic;
-    uint16_t        version;
-    uint16_t        size;
-    BoardSettingsV3 settings;
-    uint32_t        crc;
-};
-static_assert(sizeof(StoredSettingsV3) == 36, "layout 3 must match what firmware 1.7 wrote");
+static_assert(offsetof(BoardSettings, zeroElectricAngle) == 4 && offsetof(BoardSettings, currentTf) == 16
+              && offsetof(BoardSettings, cogComp) == 20 && offsetof(BoardSettings, batteryType) == 22
+              && offsetof(BoardSettings, polePairs) == 23,
+              "BoardSettings must keep the fields of the old layouts at their offsets");
 
 BoardSettings active;
 BoardSettings pending;
@@ -119,31 +77,20 @@ bool settingsAreSane(const BoardSettings &s) {
     }
     if (s.cogComp > 2) return false;
     if (!Battery::validCells(s.batteryCells) || !Battery::validType(s.batteryType)) return false;
+    if (!validPolePairs(s.polePairs) || !validResistance(s.phaseResistance) || !validInductance(s.phaseInductance)
+        || !validKv(s.kv) || !validCurrentLimit(s.currentLimit)) return false;
     return validCurrentP(s.currentP) && validCurrentI(s.currentI) && validCurrentTf(s.currentTf);
 }
 
-bool storedV1IsValid(const StoredSettingsV1 &st) {
-    if (st.magic != SETTINGS_MAGIC || st.version != 1 || st.size != sizeof(StoredSettingsV1)) return false;
-    return crc32(reinterpret_cast<const uint8_t *>(&st), offsetof(StoredSettingsV1, crc)) == st.crc;
-}
-
-bool storedV2IsValid(const StoredSettingsV2 &st) {
-    if (st.magic != SETTINGS_MAGIC || st.version != 2 || st.size != sizeof(StoredSettingsV2)) return false;
-    return crc32(reinterpret_cast<const uint8_t *>(&st), offsetof(StoredSettingsV2, crc)) == st.crc;
-}
-
-bool storedV3IsValid(const StoredSettingsV3 &st) {
-    if (st.magic != SETTINGS_MAGIC || st.version != 3 || st.size != sizeof(StoredSettingsV3)) return false;
-    return crc32(reinterpret_cast<const uint8_t *>(&st), offsetof(StoredSettingsV3, crc)) == st.crc;
-}
-
-bool storedIsValid(const StoredSettings &st) {
-    if (st.magic != SETTINGS_MAGIC) return false;
-    if (st.version != SETTINGS_VERSION) return false;
-    if (st.size != sizeof(StoredSettings)) return false;
-    const uint32_t crc = crc32(reinterpret_cast<const uint8_t *>(&st), offsetof(StoredSettings, crc));
-    if (crc != st.crc) return false;
-    return settingsAreSane(st.settings);
+// Header and CRC of a record of `size` bytes at the start of `raw`.
+bool recordIsValid(const uint8_t *raw, uint16_t version, uint16_t size) {
+    uint32_t magic, crc;
+    uint16_t v, sz;
+    memcpy(&magic, raw, 4);
+    memcpy(&v, raw + 4, 2);
+    memcpy(&sz, raw + 6, 2);
+    memcpy(&crc, raw + size - 4, 4);
+    return magic == SETTINGS_MAGIC && v == version && sz == size && crc32(raw, size - 4) == crc;
 }
 
 } // namespace
@@ -154,72 +101,31 @@ const BoardSettings &activeSettings() { return active; }
 BoardSettings &pendingSettings() { return pending; }
 
 bool loadBoardSettings() {
-    StoredSettings st;
-    readStored(st);
-    if (storedIsValid(st)) {
-        active  = st.settings;
-        pending = st.settings;
-        return true;
-    }
-    // Saved by firmware 1.7? Keep it, with the battery not set. (Older
-    // layouts are rewritten in the new one at the next save.)
+    uint8_t raw[sizeof(StoredSettings)];
+    readStored(raw);
     BoardSettings s{};
-    StoredSettingsV3 v3;
-    readStored(v3);
-    if (storedV3IsValid(v3)) {
-        s.nodeId            = v3.settings.nodeId;
-        s.invertDirection   = v3.settings.invertDirection;
-        s.calibrationValid  = v3.settings.calibrationValid;
-        s.sensorDirection   = v3.settings.sensorDirection;
-        s.zeroElectricAngle = v3.settings.zeroElectricAngle;
-        s.currentP          = v3.settings.currentP;
-        s.currentI          = v3.settings.currentI;
-        s.currentTf         = v3.settings.currentTf;
-        s.cogComp           = v3.settings.cogComp;
-        if (settingsAreSane(s)) {
-            active  = s;
-            pending = s;
-            return true;
-        }
-        s = BoardSettings{};
-    }
-    // Saved by firmware 1.4-1.6? Keep it, with anti-cogging off.
-    StoredSettingsV2 v2;
-    readStored(v2);
-    if (storedV2IsValid(v2)) {
-        s.nodeId            = v2.settings.nodeId;
-        s.invertDirection   = v2.settings.invertDirection;
-        s.calibrationValid  = v2.settings.calibrationValid;
-        s.sensorDirection   = v2.settings.sensorDirection;
-        s.zeroElectricAngle = v2.settings.zeroElectricAngle;
-        s.currentP          = v2.settings.currentP;
-        s.currentI          = v2.settings.currentI;
-        s.currentTf         = v2.settings.currentTf;
-        if (settingsAreSane(s)) {
-            active  = s;
-            pending = s;
-            return true;
-        }
-        s = BoardSettings{};
-    }
-    // Saved by firmware 1.0-1.3? Keep it; the current loop gets its defaults.
-    StoredSettingsV1 v1;
-    readStored(v1);
-    if (storedV1IsValid(v1)) {
-        s.nodeId            = v1.settings.nodeId;
-        s.invertDirection   = v1.settings.invertDirection;
-        s.calibrationValid  = v1.settings.calibrationValid;
-        s.sensorDirection   = v1.settings.sensorDirection;
-        s.zeroElectricAngle = v1.settings.zeroElectricAngle;
-        if (settingsAreSane(s)) {
-            active  = s;
-            pending = s;
-            return true;
+    bool found = false;
+    if (recordIsValid(raw, SETTINGS_VERSION, sizeof(StoredSettings))) {
+        memcpy(static_cast<void *>(&s), raw + offsetof(StoredSettings, settings), sizeof(s));
+        found = true;
+    } else {
+        // Saved by older firmware? Keep it, with the newer fields at their
+        // defaults. (Rewritten in the new layout at the next save.)
+        for (const OldLayout &o : OLD_LAYOUTS) {
+            if (!recordIsValid(raw, o.version, o.storedSize)) continue;
+            memcpy(static_cast<void *>(&s), raw + offsetof(StoredSettings, settings), o.settingsBytes);
+            // Up to 1.10 the type was LiPo unless changed, also with no cells
+            // set: that is "not set" now.
+            if (s.batteryCells == 0) s.batteryType = BATTERY_NOT_SET;
+            found = true;
+            break;
         }
     }
-    active  = BoardSettings{};
-    pending = BoardSettings{};
-    return false;
+    const bool ok = found && settingsAreSane(s);
+    if (!ok) s = BoardSettings{};
+    active  = s;
+    pending = s;
+    return ok;
 }
 
 // End of the firmware image in flash (initialised data is stored after .text).
@@ -247,6 +153,11 @@ bool settingsUnsaved() {
         || active.cogComp != pending.cogComp
         || active.batteryCells != pending.batteryCells
         || active.batteryType != pending.batteryType
+        || active.polePairs != pending.polePairs
+        || active.phaseResistance != pending.phaseResistance
+        || active.phaseInductance != pending.phaseInductance
+        || active.kv != pending.kv
+        || active.currentLimit != pending.currentLimit
         || Cogging::tableUnsaved();
 }
 
@@ -292,6 +203,31 @@ bool validNodeId(int id) {
 bool validCurrentP(float v)  { return std::isfinite(v) && v >= 0.0f && v <= CURRENT_LOOP_P_MAX; }
 bool validCurrentI(float v)  { return std::isfinite(v) && v >= 0.0f && v <= CURRENT_LOOP_I_MAX; }
 bool validCurrentTf(float v) { return std::isfinite(v) && v >= 0.0f && v <= CURRENT_LOOP_TF_MAX; }
+bool setPolePairs(BoardSettings &s, uint8_t polePairs) {
+    if (s.polePairs == polePairs) return false;
+    s.polePairs = polePairs;
+    s.calibrationValid = false;
+    s.sensorDirection = 0;
+    s.zeroElectricAngle = 0;
+    if (Cogging::tableValid()) Cogging::clear();
+    return true;
+}
+
+bool autoCurrentLoop(const BoardSettings &s, float &P, float &I) {
+    if (!(s.phaseInductance > 0)) return false;
+    const float p = s.phaseInductance / CURRENT_LOOP_AUTO_TAU, i = s.phaseResistance / CURRENT_LOOP_AUTO_TAU;
+    if (!validCurrentP(p) || !validCurrentI(i)) return false;
+    P = p;
+    I = i;
+    return true;
+}
+
+bool validPolePairs(int v)    { return v >= 1 && v <= MOTOR_POLE_PAIRS_MAX; }
+bool validResistance(float v) { return std::isfinite(v) && v >= 0.01f && v <= 100.0f; }
+bool validInductance(float v) { return std::isfinite(v) && v >= 0.0f && v <= 0.1f; }
+bool validKv(float v)         { return std::isfinite(v) && v >= 0.0f && v <= 10000.0f; }
+float currentLimitMax()       { return min(MOTOR_CURRENT_LIMIT_MAX, 0.9f * currentSenseRangeA()); }
+bool validCurrentLimit(float v) { return std::isfinite(v) && v >= 0.05f && v <= currentLimitMax(); }
 
 uint32_t commandCanId()      { return COMMAND_ID_BASE + active.nodeId; }
 uint32_t telemetryCanId()    { return TELEMETRY_ID_BASE + active.nodeId; }

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "motor_config.h" // CURRENT_LOOP_*_DEFAULT
+#include "motor_config.h" // CURRENT_LOOP_*_DEFAULT, MOTOR_*
 #include "can_protocol.h" // BatteryType
 
 // Per-board settings kept in flash, so a single firmware image can be flashed
@@ -48,16 +48,45 @@ struct BoardSettings {
     uint8_t cogComp = 0;
 
     // Battery (settings layout 4, firmware 1.8): cells in series (0 = not
-    // set: no battery checks) and BatteryType. Apply at once like the current
-    // loop; see battery.h.
+    // set) and BatteryType, the power source (a chemistry, a DC supply, or
+    // not set; checks only for a chemistry with the cells set). Apply at
+    // once like the current loop; see battery.h.
     uint8_t batteryCells = 0;
-    uint8_t batteryType  = BATTERY_LIPO;
+    uint8_t batteryType  = BATTERY_NOT_SET;
+
+    // The motor (settings layout 5, firmware 1.11), measured by `motor id`
+    // (motor_id.h) or set by hand. Pole pairs are used from the next FOC
+    // start (changing them forgets the alignment and the anti-cogging
+    // table); the current limit applies at once; the others are only used
+    // to work out other values (alignment voltage, current loop, anti-cogging
+    // lead). Saving keeps them.
+    uint8_t polePairs       = MOTOR_POLE_PAIRS;
+    float   phaseResistance = MOTOR_PHASE_RESISTANCE; // ohm per phase
+    float   phaseInductance = MOTOR_PHASE_INDUCTANCE; // H per phase, 0 = not measured
+    float   kv              = MOTOR_KV;               // rpm/V, 0 = not measured
+    float   currentLimit    = MOTOR_CURRENT_LIMIT;    // A
 };
 
 // Range checks for the current loop values (see CURRENT_LOOP_*_MAX).
 bool validCurrentP(float v);
 bool validCurrentI(float v);
 bool validCurrentTf(float v);
+bool validPolePairs(int v);
+bool validResistance(float v);
+bool validInductance(float v);
+bool validKv(float v);
+bool validCurrentLimit(float v); // up to currentLimitMax()
+float currentLimitMax();
+
+// Sets the pole pairs; a change (another motor) also forgets the alignment
+// and the anti-cogging table, both pending until saved. True if it did.
+bool setPolePairs(BoardSettings &s, uint8_t polePairs);
+
+// Current loop gains for the motor in s, P = L / tau and I = R / tau
+// (CURRENT_LOOP_AUTO_TAU): the PI zero cancels the motor's L/R pole, so the
+// loop follows a step with time constant tau. False (P, I unchanged) if the
+// inductance isn't known or the gains would be out of range.
+bool autoCurrentLoop(const BoardSettings &s, float &P, float &I);
 
 // Settings the firmware is running with (loaded once at boot, never changed
 // at runtime - CAN filters etc. are configured from these).
@@ -69,9 +98,9 @@ BoardSettings &pendingSettings();
 
 // Reads flash into both copies. Returns false (and leaves defaults, i.e.
 // "unconfigured") if the page is blank, corrupt or from an incompatible
-// layout version. Settings saved by older firmware are read too: 1.0-1.3
-// (layout 1) with the current loop at its defaults, 1.4-1.6 (layout 2) with
-// anti-cogging off, 1.7 (layout 3) with the battery not set.
+// layout version. Settings saved by older firmware are read too, with the
+// fields they didn't have at their defaults: 1.0-1.3 (layout 1), 1.4-1.6
+// (2), 1.7 (3), 1.8-1.10 (4).
 bool loadBoardSettings();
 
 // Writes pendingSettings() and the anti-cogging table to flash and reads

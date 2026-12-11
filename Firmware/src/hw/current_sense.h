@@ -17,6 +17,9 @@ CurrentSense &boardCurrentSense();
 // e.g. "inline shunts"
 const char *currentSenseName();
 
+// The largest phase current it can measure, either way [A].
+float currentSenseRangeA();
+
 // True if the offset calibration in init() needs the PWM running (low-side
 // sensing samples synchronised to the PWM); false = calibrate with the power
 // stage off.

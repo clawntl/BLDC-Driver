@@ -9,6 +9,7 @@
 #include "battery.h"
 #include "can_protocol.h"
 #include "cogging.h"
+#include "motor_id.h"
 #include "hw/rgb_led.h"
 #include "motor_config.h"
 #include "motor_control.h"
@@ -50,7 +51,7 @@ Rgb statusColour(uint32_t t) {
         case Battery::State::Mismatch: return blink(t, 1000, 500) ? MAGENTA : OFF; // above full charge
         default: break;
     }
-    if (Cogging::calibrating()) return breathe(MAGENTA, t, 1000);           // anti-cogging calibration
+    if (Cogging::calibrating() || MotorId::running()) return breathe(MAGENTA, t, 1000); // anti-cogging calibration / motor ID
     switch (driverState()) {
         case DRIVER_STATE_RUNNING:
             // amber: running, but the host has stopped sending currents (0 A applied)

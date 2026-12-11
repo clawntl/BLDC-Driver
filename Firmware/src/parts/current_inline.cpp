@@ -12,6 +12,8 @@ static InlineCurrentSense current_sense(CURRENT_SENSE_SHUNT_OHMS, CURRENT_SENSE_
 
 CurrentSense &boardCurrentSense() { return current_sense; }
 const char *currentSenseName() { return "inline shunts"; }
+// Amplifier output centred on 3V3 / 2.
+float currentSenseRangeA() { return 1.65f / (CURRENT_SENSE_SHUNT_OHMS * CURRENT_SENSE_GAIN); }
 // Inline sensing reads at any time; offsets are calibrated at zero current
 // with the power stage off.
 bool currentSenseCalibratesWithPwm() { return false; }

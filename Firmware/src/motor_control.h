@@ -20,7 +20,8 @@ void setupFOC();
 void requestStartFOC();
 
 // New target current from the host, in Amps (before direction inversion).
-// NaN/Inf are ignored; the value is clamped to +-MOTOR_CURRENT_LIMIT. Also
+// NaN/Inf are ignored; the value is clamped to the current limit (the
+// pending setting, so a change applies at once). Also
 // feeds the command timeout (COMMAND_TIMEOUT_MS).
 void setTargetCurrent(float amps);
 
@@ -28,6 +29,12 @@ void setTargetCurrent(float amps);
 // command timeout, velocity telemetry and DRV8316 fault polling.
 // Call once per loop() iteration.
 void motorControlLoop();
+
+// Power stage on without FOC, for motor identification (motor_id.h): the
+// DRV8316 configured, motor.init(), current sense started and linked to the
+// motor. Blocks ~0.3 s. stopMotorHardware() switches the outputs off again.
+bool startMotorHardware();
+void stopMotorHardware();
 
 // Disables the driver outputs and stops FOC (used before writing flash).
 // FOC is only restarted by a reboot.

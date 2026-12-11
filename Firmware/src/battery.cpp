@@ -11,7 +11,7 @@ namespace Battery {
 namespace {
 
 // Indexed by BatteryType (can_protocol.h).
-constexpr Chemistry kChemistries[BATTERY_TYPE_COUNT] = {
+constexpr Chemistry kChemistries[BATTERY_CHEMISTRY_COUNT] = {
     // key      name      abs min  cutoff  storage  full
     { "lipo",  "LiPo",   3.0f,    3.3f,   3.8f,    4.2f  },
     { "lihv",  "LiHV",   3.0f,    3.3f,   3.85f,   4.35f },
@@ -63,7 +63,6 @@ State current = State::NotSet;
 uint8_t lastCells = 0xFF;    // settings the state was worked out with
 uint8_t lastType = 0xFF;
 
-const char *typeName() { return chemistry(pendingSettings().batteryType).name; }
 
 void printPackVolts(Print &out, float v) {
     out.print(v, 2);
@@ -73,16 +72,25 @@ void printPackVolts(Print &out, float v) {
 } // namespace
 
 const Chemistry &chemistry(uint8_t type) {
-    return kChemistries[type < BATTERY_TYPE_COUNT ? type : BATTERY_LIPO];
+    return kChemistries[isChemistry(type) ? type : BATTERY_LIPO];
+}
+
+bool isChemistry(uint8_t type) { return type < BATTERY_CHEMISTRY_COUNT; }
+
+const char *typeLabel(uint8_t type) {
+    if (isChemistry(type)) return kChemistries[type].name;
+    return type == BATTERY_DC ? "DC supply" : "not set";
 }
 
 bool typeFromKey(const char *key, uint8_t &type) {
-    for (uint8_t t = 0; t < BATTERY_TYPE_COUNT; t++) {
+    for (uint8_t t = 0; t < BATTERY_CHEMISTRY_COUNT; t++) {
         if (!strcasecmp(key, kChemistries[t].key) || !strcasecmp(key, kChemistries[t].name)) {
             type = t;
             return true;
         }
     }
+    if (!strcasecmp(key, "dc")) { type = BATTERY_DC; return true; }
+    if (!strcasecmp(key, "off") || !strcasecmp(key, "none")) { type = BATTERY_NOT_SET; return true; }
     return false;
 }
 
@@ -113,7 +121,9 @@ void update() {
     // Settings apply at once (pending, like the current loop).
     const BoardSettings &s = pendingSettings();
     State next;
-    if (s.batteryCells == 0 || !validCells(s.batteryCells)) {
+    if (s.batteryType == BATTERY_DC) {
+        next = State::DcSupply;
+    } else if (!isChemistry(s.batteryType) || s.batteryCells == 0 || !validCells(s.batteryCells)) {
         next = State::NotSet;
     } else if (!haveReading) {
         next = State::NoBattery;
@@ -139,6 +149,7 @@ State state() { return current; }
 const char *stateName(State s) {
     switch (s) {
         case State::NoBattery: return "no battery connected";
+        case State::DcSupply:  return "DC supply (no battery checks)";
         case State::Ok:        return "OK";
         case State::Low:       return "LOW (below the safe cutoff; FOC won't start)";
         case State::Critical:  return "CRITICAL (below the absolute minimum: stop now)";
@@ -161,14 +172,17 @@ uint8_t statusFlags() {
 }
 
 void printSummary(Print &out) {
-    const uint8_t cells = pendingSettings().batteryCells;
-    if (cells == 0) {
-        out.print("not set");
+    const BoardSettings &s = pendingSettings();
+    const uint8_t cells = s.batteryCells;
+    if (current == State::DcSupply || current == State::NotSet) {
+        out.print(stateName(current));
+        if (current == State::NotSet && isChemistry(s.batteryType)) out.print(" (no cell count)");
+        if (current == State::NotSet && cells && !isChemistry(s.batteryType)) out.print(" (no battery type)");
         return;
     }
     out.print(cells);
     out.print("S ");
-    out.print(typeName());
+    out.print(typeLabel(s.batteryType));
     out.print(", ");
     if (haveReading && current != State::NoBattery) {
         printPackVolts(out, filtered);
@@ -184,7 +198,7 @@ void printStatus(Print &out) {
     printSummary(out);
     out.println();
     const uint8_t cells = pendingSettings().batteryCells;
-    if (cells) {
+    if (cells && isChemistry(pendingSettings().batteryType)) {
         const Chemistry &c = chemistry(pendingSettings().batteryType);
         out.print("         ");
         out.print(cells);
@@ -205,11 +219,11 @@ void printStatus(Print &out) {
     out.print("-");
     out.print(BATTERY_CELLS_MAX);
     out.print("|off`, `set battery ");
-    for (uint8_t t = 0; t < BATTERY_TYPE_COUNT; t++) {
-        if (t) out.print("|");
+    for (uint8_t t = 0; t < BATTERY_CHEMISTRY_COUNT; t++) {
         out.print(kChemistries[t].key);
+        out.print("|");
     }
-    out.println("` (apply at once; `save` keeps them)");
+    out.println("dc|off` (apply at once; `save` keeps them)");
 }
 
 } // namespace Battery

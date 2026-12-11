@@ -1,6 +1,6 @@
 # CAN tools
 
-Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 9 (firmware 1.9), in classic CAN or CAN FD. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
+Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 10 (firmware 1.11), in classic CAN or CAN FD. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
 
 > [!CAUTION]
 > The motors **will** spin. Clamp them or lift the wheels before you start FOC or run a test.
@@ -38,7 +38,8 @@ To watch a bus that the robot's controller drives, don't tick **Send**. The card
 | Group | Contents | Takes effect |
 |---|---|---|
 | Change | Node ID, invert, store or clear the FOC alignment | After **Save & reboot** |
-| Apply at once | **Set battery** (cells 2–5 or 0 = not set; type 0 LiPo, 1 LiHV, 2 Li-Ion), **Set current loop**, **Set anti-cogging**, **Anti-cogging calibration…** | At once; **Save & reboot** keeps them |
+| Apply at once | **Set battery** (cells 2–5; type 0 LiPo, 1 LiHV, 2 Li-Ion; or type 3 = DC supply, 4 = not set: no battery checks), **Set current loop**, **Set anti-cogging**, **Anti-cogging calibration…** | At once; **Save & reboot** keeps them |
+| The motor | **Set current limit**, **Identify motor…** (FOC not started since boot; ~20 s, the wheel spins), **Set pole pairs**, R, L, Kv | **Save & reboot** keeps them (Identify motor… offers to save at the end); pole pairs from the next Start FOC, the current limit at once |
 | Runtime | Velocity telemetry interval | At once, back to 10 ms after a reset |
 
 **Refresh** reads the active and pending settings and every parameter. **Revert** discards unsaved changes, and **Re-run alignment…** walks you through aligning again. If the node ID changed, **Save & reboot** makes the card follow the board to its new ID.
@@ -47,7 +48,7 @@ A board that has never been configured has CAN switched off, so give it its firs
 
 ## Test station (command line)
 
-Sequences also run without the window, which is handy at a test station. The exit code is 0 when every check passed:
+Sequences can also be started from the command line (`--sequence`; with `--exit` CAN Bench closes when it ends), which is handy at a test station. The window still opens, and sequences that move the motor first ask in a dialog. The exit code is 0 when every check passed:
 
 ```bash
 can-bench --profile Firmware/tools/can-bench/bldc-driver.toml --open --sequence "Auto test" --node 1 --exit
@@ -64,8 +65,9 @@ The profile is plain TOML. CAN Bench's [profile reference](https://github.com/cl
 
 | Firmware (protocol) | What works |
 |---|---|
-| 1.8+ (8) | Everything |
-| 1.7 (7) | Everything except the battery settings and flags |
+| 1.11+ (10) | Everything |
+| 1.8–1.10 (8–9) | Everything except the motor settings and identification; CAN FD needs 1.9 |
+| 1.7 (7) | Also no battery settings and flags |
 | 1.4–1.6 (5–6) | Also no anti-cogging or serial number; the measured currents need 1.6 |
 | 1.2–1.3 (3–4) | Driving, tests, node ID, invert and alignment. 1.2 doesn't report its model name |
 | 1.0–1.1 (1–2) | Update the firmware over USB: these use left/right CAN IDs or have no configuration over CAN |

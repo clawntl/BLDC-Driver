@@ -28,8 +28,9 @@ Each board page covers its features, pin mapping, connectors, jumpers and manufa
 - **CAN 1 Mbit/s, classic CAN 2.0 or CAN FD** with a 5 Mbit/s data phase. The board answers in whatever format the host uses, so CAN 2.0 and CAN FD controllers both work unchanged.
 - **Up to 15 boards on one bus** (node IDs), configured over USB serial or CAN; settings are kept in flash.
 - **Stored encoder alignment**, so FOC starts without turning the wheel.
+- **Motor identification**: measures an unknown motor's resistance, inductance, pole pairs and Kv, and sets the current loop to match. Each board keeps its own motor's values.
 - **Anti-cogging**: measures the motor's cogging once and cancels it.
-- **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack.
+- **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack. Off by default, and can be set to "DC supply" for boards powered from a DC rail.
 - **Safety**: command timeout, watchdog, DRV8316 fault reporting, CAN bus-off recovery.
 - A **bench-test firmware** (`motor_test`) that brings up a new board or motor step by step.
 
@@ -50,6 +51,7 @@ Folders are named after the board and revision (`bldc_driver_v02`, `minifoc_mk2`
 ## Documentation
 
 - **Boards:** [BLDC-Driver v0.2](docs/boards/bldc_driver_v02.md), [MiniFOC Mk2](docs/boards/minifoc_mk2.md). Features, pin mapping, connectors, jumpers, buttons, LEDs and manufacturing notes.
+- **[Motors](docs/motors.md)**: motors used with these boards and their measured values.
 - **[Firmware guide](docs/firmware.md)**: building, flashing, first-time configuration, the serial console, tuning parameters, the bench-test firmware, and how boards and parts are defined (including adding a new board).
 - **[Test routines](docs/test-routines.md)**: step-by-step bench testing of a board, motor and encoder with the `motor_test` firmware, with expected readings and troubleshooting.
 - **[CAN protocol](docs/can-protocol.md)**: message IDs, frame formats, status and error codes, protocol versions, plus an example host program.
@@ -90,7 +92,7 @@ Folders are named after the board and revision (`bldc_driver_v02`, `minifoc_mk2`
 > [!CAUTION]
 > Test new motors with the wheels off the ground and a current-limited supply. The `motor_test` bench firmware ([docs/firmware.md](docs/firmware.md#bench-test-firmware-motor_test)) checks the encoder, power stage and current sense step by step before you run closed-loop control.
 
-The firmware's default motor parameters (11 pole pairs, 2 A current limit, PWM duty up to 92% of the supply) live in [`Firmware/include/motor_config.h`](Firmware/include/motor_config.h). Change them to match your motor.
+Each board keeps its motor's values (pole pairs, resistance, inductance, Kv, current limit) in its settings. It starts with an iFlight GM3506's; for another motor, run `motor id` on the serial console (or **Identify motor…** in CAN Bench) and `save`, see [Motor](docs/firmware.md#motor-firmware-111) and the [known motors](docs/motors.md). Other defaults, such as the PWM duty limit (92 % of the supply), are in [`Firmware/include/motor_config.h`](Firmware/include/motor_config.h).
 
 ## License
 

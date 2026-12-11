@@ -368,7 +368,7 @@ Open loop drives the motor **without using the encoder**. It checks the DRV8316,
    ```bash
    pio run -e bldc_driver_v02 -t upload
    ```
-2. If this is a new board, configure it as described in [Firmware guide: First-time setup](firmware.md#first-time-setup). Use your note from step 9.4 to choose the `invert` setting.
+2. If this is a new board, configure it as described in [Firmware guide: First-time setup](firmware.md#first-time-setup). Use your note from step 9.4 to choose the `invert` setting. For a motor other than a GM3506, run `motor id` (and `save`) before the first `start`: see [Motor](firmware.md#motor-firmware-111).
 3. Fill in the record sheet and keep it with the board.
 
 ---
