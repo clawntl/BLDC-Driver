@@ -245,7 +245,7 @@ Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the boar
 | Red, double blink | FOC start failed (send `CMD_START_FOC` to retry) |
 | Blue, fast blink | Unconfigured: set a node ID and save |
 
-The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again every 2 ms even when nothing changed, because the 3.3 V data line into the 5 V LEDs is close to their input threshold and a frame now and then is read wrongly: resent, a bad frame lasts 2 ms instead of showing as a flash. On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs as without them (1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
+The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again and again, back to back (every ~0.4 ms), even when nothing changed, because the 3.3 V data line into the 5 V LEDs is below their input threshold (0.7 x VDD = 3.5 V) and now and then a frame is read wrongly: resent, a bad frame lasts 0.4 ms instead of showing as a flash. (A board revision should drive the data line at 5 V, e.g. a 74AHCT1G125 buffer, or power the first LED through a diode.) On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs as without them (1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
 
 ## Configuration (`Firmware/include/motor_config.h`)
 

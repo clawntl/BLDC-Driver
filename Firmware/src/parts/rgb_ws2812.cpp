@@ -9,9 +9,10 @@
 // new frame is started from show() once the DMA count has reached 0.
 //
 // The data line is 3.3 V into LEDs powered from 5 V (VIH 0.7 VDD = 3.5 V), so
-// now and then a frame is read wrongly. The frame is therefore sent again
-// every REFRESH_US even when nothing changed: a bad frame is shown for at most
-// that long (invisible) instead of until the next change (a visible flash).
+// a frame is read wrongly now and then (a '1' missed: the rest of the frame
+// moves up a bit, so it comes out brighter). The frame is therefore sent
+// again and again, back to back, even when nothing changed: a bad frame is
+// shown for ~0.4 ms instead of until the next change (a visible flash).
 //
 // Uses TIM2, DMA1 channel 6 and DMAMUX1 channel 5, none of which anything
 // else in the firmware uses (the motor PWM is TIM1; nothing else uses DMA).
@@ -45,7 +46,6 @@ constexpr uint32_t T0H_NS = 300;
 constexpr uint32_t T1H_NS = 800;
 constexpr uint32_t FRAME_US = (BITS + TAIL) * BIT_NS / 1000 + 1;
 constexpr uint32_t LATCH_US = 300;      // WS2812B-2020: reset (latch) > 280 us low
-constexpr uint32_t REFRESH_US = 2000;   // resend an unchanged frame this often
 
 DMA_Channel_TypeDef *const DMA_CH = DMA1_Channel6;
 DMAMUX_Channel_TypeDef *const DMA_MUX = DMAMUX1_Channel5; // DMA1 channel 6 = DMAMUX channel 5
@@ -113,10 +113,10 @@ void begin() {
     DMA_MUX->CCR = DMA_REQUEST_TIM2_UP;
     DMA_CH->CPAR = (uint32_t)&TIM2->CCR4;
 
-    // Low until the first frame, then the timer drives it. Slowest edges
-    // (still a few ns against 300 ns pulses): less ringing at the LED input.
+    // Low until the first frame, then the timer drives it. Medium speed:
+    // sharp enough edges, less ringing than the default very high.
     pinmap_pinout(pin, PinMap_TIM);
-    LL_GPIO_SetPinSpeed(get_GPIO_Port(STM_PORT(pin)), STM_LL_GPIO_PIN(pin), LL_GPIO_SPEED_FREQ_LOW);
+    LL_GPIO_SetPinSpeed(get_GPIO_Port(STM_PORT(pin)), STM_LL_GPIO_PIN(pin), LL_GPIO_SPEED_FREQ_MEDIUM);
 
     memset(want, 0, sizeof(want));
     memset(shown, 0xFF, sizeof(shown));
@@ -138,7 +138,6 @@ void set(uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
 void show() {
     if (!ready) return;
     const uint32_t since = micros() - lastStartUs;
-    if (!dirty && since < REFRESH_US) return;
     if ((DMA_CH->CCR & DMA_CCR_EN) && DMA_CH->CNDTR != 0) return; // frame still going out
     if (since < FRAME_US + LATCH_US) return;                     // let the LEDs latch it
     if (dirty && memcmp(want, shown, sizeof(want)) != 0) build();
