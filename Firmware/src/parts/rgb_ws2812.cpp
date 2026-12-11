@@ -8,6 +8,11 @@
 // low afterwards (the LEDs latch after >280 us low). No interrupt is used: a
 // new frame is started from show() once the DMA count has reached 0.
 //
+// The data line is 3.3 V into LEDs powered from 5 V (VIH 0.7 VDD = 3.5 V), so
+// now and then a frame is read wrongly. The frame is therefore sent again
+// every REFRESH_US even when nothing changed: a bad frame is shown for at most
+// that long (invisible) instead of until the next change (a visible flash).
+//
 // Uses TIM2, DMA1 channel 6 and DMAMUX1 channel 5, none of which anything
 // else in the firmware uses (the motor PWM is TIM1; nothing else uses DMA).
 
@@ -40,6 +45,7 @@ constexpr uint32_t T0H_NS = 300;
 constexpr uint32_t T1H_NS = 800;
 constexpr uint32_t FRAME_US = (BITS + TAIL) * BIT_NS / 1000 + 1;
 constexpr uint32_t LATCH_US = 300;      // WS2812B-2020: reset (latch) > 280 us low
+constexpr uint32_t REFRESH_US = 2000;   // resend an unchanged frame this often
 
 DMA_Channel_TypeDef *const DMA_CH = DMA1_Channel6;
 DMAMUX_Channel_TypeDef *const DMA_MUX = DMAMUX1_Channel5; // DMA1 channel 6 = DMAMUX channel 5
@@ -63,6 +69,8 @@ uint32_t timerClock() {
 inline uint8_t scale(uint8_t v) {
     return (uint8_t)(((uint16_t)v * RGB_LED_BRIGHTNESS + 127) / 255);
 }
+
+void build();
 
 } // namespace
 
@@ -105,8 +113,10 @@ void begin() {
     DMA_MUX->CCR = DMA_REQUEST_TIM2_UP;
     DMA_CH->CPAR = (uint32_t)&TIM2->CCR4;
 
-    // Low until the first frame, then the timer drives it.
+    // Low until the first frame, then the timer drives it. Slowest edges
+    // (still a few ns against 300 ns pulses): less ringing at the LED input.
     pinmap_pinout(pin, PinMap_TIM);
+    LL_GPIO_SetPinSpeed(get_GPIO_Port(STM_PORT(pin)), STM_LL_GPIO_PIN(pin), LL_GPIO_SPEED_FREQ_LOW);
 
     memset(want, 0, sizeof(want));
     memset(shown, 0xFF, sizeof(shown));
@@ -126,20 +136,13 @@ void set(uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void show() {
-    if (!ready || !dirty) return;
+    if (!ready) return;
+    const uint32_t since = micros() - lastStartUs;
+    if (!dirty && since < REFRESH_US) return;
     if ((DMA_CH->CCR & DMA_CCR_EN) && DMA_CH->CNDTR != 0) return; // frame still going out
-    if (micros() - lastStartUs < FRAME_US + LATCH_US) return;    // let the LEDs latch it
-    if (memcmp(want, shown, sizeof(want)) == 0) { dirty = false; return; }
-
-    // WS2812 order: green, red, blue; most significant bit first.
-    uint32_t *p = frame;
-    for (uint8_t i = 0; i < N; i++) {
-        const uint8_t grb[3] = { scale(want[i][1]), scale(want[i][0]), scale(want[i][2]) };
-        for (uint8_t c = 0; c < 3; c++) {
-            for (int8_t bit = 7; bit >= 0; bit--) *p++ = (grb[c] >> bit) & 1 ? t1h : t0h;
-        }
-    }
-    for (int i = 0; i < TAIL; i++) *p++ = 0;
+    if (since < FRAME_US + LATCH_US) return;                     // let the LEDs latch it
+    if (dirty && memcmp(want, shown, sizeof(want)) != 0) build();
+    dirty = false;
 
     DMA_CH->CCR = 0;
     DMA1->IFCR = DMA_DONE_CLEAR;
@@ -149,11 +152,26 @@ void show() {
                 | DMA_CCR_MSIZE_1 | DMA_CCR_PSIZE_1   // 32-bit both sides
                 | DMA_CCR_EN;
     lastStartUs = micros();
-    memcpy(shown, want, sizeof(want));
-    dirty = false;
 }
 
 } // namespace RgbLed
+
+namespace {
+
+// Compare values for `want`. WS2812 order: green, red, blue; MSB first.
+void build() {
+    uint32_t *p = frame;
+    for (uint8_t i = 0; i < N; i++) {
+        const uint8_t grb[3] = { scale(want[i][1]), scale(want[i][0]), scale(want[i][2]) };
+        for (uint8_t c = 0; c < 3; c++) {
+            for (int8_t bit = 7; bit >= 0; bit--) *p++ = (grb[c] >> bit) & 1 ? t1h : t0h;
+        }
+    }
+    for (int i = 0; i < TAIL; i++) *p++ = 0;
+    memcpy(shown, want, sizeof(want));
+}
+
+} // namespace
 
 #else // no RGB LEDs on this board
 
