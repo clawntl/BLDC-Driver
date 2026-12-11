@@ -1,6 +1,6 @@
 # CAN tools
 
-Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 10 (firmware 1.11), in classic CAN or CAN FD. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
+Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 11 (firmware 1.12), in classic CAN or CAN FD. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
 
 > [!CAUTION]
 > The motors **will** spin. Clamp them or lift the wheels before you start FOC or run a test.
@@ -41,6 +41,7 @@ To watch a bus that the robot's controller drives, don't tick **Send**. The card
 | Apply at once | **Set battery** (cells 2–5; type 0 LiPo, 1 LiHV, 2 Li-Ion; or type 3 = DC supply, 4 = not set: no battery checks), **Set current loop**, **Set anti-cogging**, **Anti-cogging calibration…** | At once; **Save & reboot** keeps them |
 | The motor | **Set current limit**, **Identify motor…** (FOC not started since boot; ~20 s, the wheel spins), **Set pole pairs**, R, L, Kv | **Save & reboot** keeps them (Identify motor… offers to save at the end); pole pairs from the next Start FOC, the current limit at once |
 | Runtime | Velocity telemetry interval | At once, back to 10 ms after a reset |
+| Firmware | **Update firmware…** (pick a `<board>-<version>.bin` update image; firmware 1.12 or a board in its CAN bootloader), **Leave bootloader** | The board restarts with the new firmware; its settings stay. See [Firmware update over CAN](firmware-update.md) |
 
 **Refresh** reads the active and pending settings and every parameter. **Revert** discards unsaved changes, and **Re-run alignment…** walks you through aligning again. If the node ID changed, **Save & reboot** makes the card follow the board to its new ID.
 

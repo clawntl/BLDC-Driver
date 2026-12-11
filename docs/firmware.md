@@ -14,8 +14,9 @@ One firmware image serves every board of a type. Per-board settings are stored i
 | `bldc_driver_v02_test` | BLDC-Driver v0.2 | Bench and bring-up firmware, driven from the USB serial console only (no CAN) |
 | `minifoc_mk2` | MiniFOC Mk2 | The real firmware |
 | `minifoc_mk2_test` | MiniFOC Mk2 | Bench and bring-up firmware |
+| `bldc_driver_v02_boot`, `minifoc_mk2_boot` | | The CAN bootloader (firmware 1.12), written to `boards/<name>/bootloader.bin` |
 
-Every board has a `<name>` and a `<name>_test` environment, defined in `boards/<name>/board.ini`.
+Every board has a `<name>`, a `<name>_test` and a `<name>_boot` environment, defined in `boards/<name>/board.ini`.
 
 In the rest of this guide, "`driver`" means a board's firmware environment and "`motor_test`" its `_test` environment.
 
@@ -28,7 +29,7 @@ pio run -e bldc_driver_v02                 # build
 ```
 
 ```bash
-pio run -e bldc_driver_v02 -t upload       # flash over USB DFU
+pio run -e bldc_driver_v02 -t upload       # flash over USB DFU (bootloader + firmware)
 ```
 
 ```bash
@@ -40,10 +41,14 @@ pio device monitor                # serial console, 115200 baud
 `upload_protocol = dfu` is the default. It uses the STM32 ROM bootloader over USB-C, so no programmer is needed. You can enter DFU mode in several ways:
 
 - Hold **BOOT** while you press **RST** or plug in USB.
-- Type `dfu` in the serial console (works in both firmwares).
+- Type `dfu` in the serial console (works in both firmwares). From firmware 1.12 the board resets and the CAN bootloader starts the ST bootloader, from the reset state (a direct jump from the running firmware no longer brings up USB DFU now that the firmware starts at `0x08001000`).
 - BLDC-Driver only: press the **USER** button (PB12) while the `driver` firmware is running. (On MiniFOC the BOOT button is the CAN RX pin and can't be read by the firmware.)
 
 To use an ST-Link on the SWD header instead, switch to `upload_protocol = stlink` in `platformio.ini`.
+
+**What a USB upload writes (firmware 1.12).** The firmware sits after a 4 KB CAN bootloader (see [Flash layout](#flash-layout)). Each build writes `.pio/build/<env>/<env>-<version>-full.bin` (bootloader and firmware), and `-t upload` writes that file at `0x08000000`, so a USB upload always installs the bootloader too. PlatformIO's log still says "Uploading firmware.bin"; the next line names the image actually sent. dfu-util ends with "Error during download get_status" because the board restarts as soon as the image is written; `scripts/dfu_upload.py` takes "File downloaded successfully" as the result, so Upload reports SUCCESS. Don't flash `firmware.bin` on its own: it is linked for `0x08001000`. With another tool (`dfu-util`, STM32CubeProgrammer), flash the `-full.bin` at `0x08000000`.
+
+**Over CAN (firmware 1.12).** Once a board has the CAN bootloader, it can be updated over the bus with `<env>-<version>.bin` (the update image), from CAN Bench (**Update firmware…**) or from the robot's controller. See [Firmware update over CAN](firmware-update.md).
 
 > [!NOTE]
 > A DFU upload erases only the flash pages it writes, so the saved board settings survive a reflash. A **full-chip erase** (for example from STM32CubeProgrammer) wipes them, and the board then comes back up unconfigured.
@@ -396,7 +401,8 @@ Build flags that the STM32 core reads, rather than our code, go in `board.ini`: 
 Each `board.ini` also sets the MCU and what depends on it:
 
 - `board = genericSTM32G431CB`: the PlatformIO board, i.e. the MCU.
-- `board_upload.maximum_size`: the MCU's flash size minus the 2 KB settings page (129024 on the G431CB), so an oversized build fails at build time (see [Flash size limit](#flash-size-limit)).
+- `board_build.flash_offset = 0x1000`: the firmware starts after the 4 KB CAN bootloader (`APP_OFFSET` in `include/firmware_layout.h`).
+- `board_upload.maximum_size`: where the firmware must end, the MCU's flash size minus the 2 KB settings page (129024 on the G431CB). The linker gets the space between the offset and that (124,928 bytes), so an oversized build fails at build time (see [Flash layout](#flash-layout)).
 - `custom_no_i2c = yes` on boards without I2C parts.
 
 `platform` (the pinned STM32 core and toolchain) stays shared in `platformio.ini`, so every board builds with the same versions. Another MCU also needs its clock set-up (`src/clock_config.cpp`), the FDCAN driver (`lib/ACANFD_STM32_G431/`) and the HAL module flags checking.
@@ -443,25 +449,32 @@ The host tools need no changes: they show the model name and use the capability 
 | `src/serial_console.*` | Non-blocking USB serial command console |
 | `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`, `rgb_led.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
 | `src/parts/` | One file per part, compiled in when the board header selects it |
-| `src/dfu.*` | Reboot into the ROM DFU bootloader (also with the watchdog running), DFU button |
+| `src/dfu.*` | Reboot into the ROM DFU bootloader (also with the watchdog running), DFU button; into the CAN bootloader (`CMD_FW_UPDATE`), its version |
+| `src/bootloader/` | The CAN bootloader (`<name>_boot` environments; bare metal, 4 KB), see [Firmware update over CAN](firmware-update.md) |
+| `include/firmware_layout.h` | Flash layout and image header, shared by the firmware, the bootloader and `scripts/firmware_image.py` |
 | `src/clock_config.cpp` | 160 MHz clock tree from the 16 MHz HSE |
 | `src/motor_test/` | Bench-test firmware (`_test` environments only) |
-| `boards/<name>/` | Each board's `board_config.h` (pins, parts) and `board.ini` (build environments) |
+| `boards/<name>/` | Each board's `board_config.h` (pins, parts), `board.ini` (build environments), `bootloader_config.h` (board ID and the pins the bootloader uses) and `bootloader.bin` (the built bootloader) |
 | `lib/ACANFD_STM32_G431/` | FDCAN driver, a fork of ACANFD-STM32 trimmed to this board |
 
-### Flash size limit
+### Flash layout
 
-Settings live in the **last 2 KB flash page** (0x0801F800), so the firmware image must stay below **126 KB**. The firmware checks this at boot and before every save, and prints an error if the image overlaps the settings page. The page holds the settings (bytes 0–63) and the anti-cogging table (from byte 64).
+| Address | Size | What |
+|---|---|---|
+| `0x08000000` | 4 KB | CAN bootloader (firmware 1.12) |
+| `0x08001000` | up to **122 KB** (124,928 bytes) | Firmware |
+| `0x0801F800` | 2 KB | Settings (bytes 0–63) and the anti-cogging table (from byte 64) |
 
-`board_upload.maximum_size = 129024` (in each board's `board.ini`) makes a build that would overlap the settings page fail at build time.
+The firmware must end before the settings page. It checks this at boot and before every save, and prints an error if the image overlaps the settings page. `board_build.flash_offset` and `board_upload.maximum_size` (in each board's `board.ini`) make an oversized build fail at build time, and so does `scripts/firmware_image.py`. Before firmware 1.12 the firmware started at `0x08000000` and had 126 KB.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes; 1.11.0: 110,984 bytes, ~18 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes, 1.11.0: 113,796 bytes):
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes; 1.11.0: 110,984 bytes, ~18 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes, 1.11.0: 113,796 bytes). Firmware 1.12.0 gave 4 KB to the CAN bootloader and made up for it: bldc_driver_v02 107,088 bytes, MiniFOC Mk2 100,272 bytes, with 17.4 / 24.1 KB left:
 
 | | Saves (approx.) |
 |---|---|
 | `scripts/skip_unused_lib_sources.py` leaves SimpleFOCDrivers' `comms/` folder out of the build. `lib_archive = false` links every object file of every library, and some unused ones stay in the image because they create global objects at start-up. | 2.9 KB |
-| `custom_no_i2c = yes` (bldc_driver_v02's board.ini): the same script also leaves out the Wire library and the library sources that use it (SimpleFOC's `MagneticSensorI2C`, SimpleFOCDrivers' AS5600 and I2C settings storage). Not on boards with I2C parts (MiniFOC's INA226). | ~4.5 KB |
-| `-D HWSERIAL_NONE`: no hardware UART object (the console is USB). | ~8 KB |
+| `custom_no_i2c = yes` (both boards' board.ini): the same script also leaves out the Wire library and the library sources that use it (SimpleFOC's `MagneticSensorI2C`, SimpleFOCDrivers' AS5600 and I2C settings storage). The MiniFOC's INA226 is read through I2C1's registers instead (`src/parts/supply_ina226.cpp`, firmware 1.12), without Wire and without blocking the loop. | ~4.5 KB (MiniFOC: 9.8 KB) |
+| `-D PIO_FRAMEWORK_ARDUINO_SERIAL_DISABLED`: no hardware UART and no UART HAL (the console is USB). Firmware before 1.12 used `-D HWSERIAL_NONE`, which kept ~2.9 KB of UART interrupt code. | ~11 KB |
+| `-Wl,--defsym` in `platformio.ini` points SimpleFOC's stepper and hybrid-stepper current sense checks (`CurrentSense::alignStepperDriver`, `alignHybridDriver`), which a BLDC driver never runs, at a stub (`src/hw/simplefoc_trim.cpp`), so their code is dropped. | 2.1 KB |
 | No `PIO_FRAMEWORK_ARDUINO_NANOLIB_FLOAT_PRINTF`: nothing uses `printf` with `%f` (`Serial.print(float)` has its own code). Don't add `printf("%f")` without putting it back: it would print nothing. | ~5 KB |
 | `parseFloat()` (`include/parse_float.h`) instead of `strtof()` in the consoles: decimal numbers only, no hex floats, inf or nan. | ~5–8 KB |
 | `strtok_r()` instead of `strtok()` in the serial console. newlib's `strtok()` asserts, `assert()` prints with `fprintf(stderr)`, and that brought in stdio and, through the core's `_write()`, the UART HAL. Avoid `printf`/`puts`/`assert` for the same reason (use `Serial.print`). | 8.1 KB |

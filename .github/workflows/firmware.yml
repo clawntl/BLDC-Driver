@@ -1,14 +1,15 @@
 name: Firmware
 
-# Builds the firmware and bench-test firmware of every board folder in
-# Firmware/boards/, so a change made for one board can't silently break
-# another. New boards are picked up automatically.
+# Builds the firmware, bench-test firmware and CAN bootloader of every board
+# folder in Firmware/boards/, so a change made for one board can't silently
+# break another. New boards are picked up automatically. Also runs the CAN
+# updater's host test (Firmware/tools/can-update) against the built image.
 
 on:
   push:
-    paths: ["Firmware/**", "!Firmware/tools/**", ".github/workflows/firmware.yml"]
+    paths: ["Firmware/**", "!Firmware/tools/**", "Firmware/tools/can-update/**", ".github/workflows/firmware.yml"]
   pull_request:
-    paths: ["Firmware/**", "!Firmware/tools/**", ".github/workflows/firmware.yml"]
+    paths: ["Firmware/**", "!Firmware/tools/**", "Firmware/tools/can-update/**", ".github/workflows/firmware.yml"]
   workflow_dispatch:
 
 jobs:
@@ -43,20 +44,39 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install platformio
-      - name: Build ${{ matrix.board }} and ${{ matrix.board }}_test
+      - name: Build ${{ matrix.board }}, ${{ matrix.board }}_test and ${{ matrix.board }}_boot
         working-directory: Firmware
-        run: pio run -e ${{ matrix.board }} -e ${{ matrix.board }}_test
-      # The settings live in the last 2 KB flash page, so the real firmware
-      # must stay below 126 KB (see docs/firmware.md, "Flash size limit").
-      - name: Size check
-        working-directory: Firmware
+        run: pio run -e ${{ matrix.board }} -e ${{ matrix.board }}_test -e ${{ matrix.board }}_boot
+      # The firmware images include boards/<board>/bootloader.bin, which the
+      # _boot build rewrites: it must be committed as built.
+      - name: Bootloader is up to date
         run: |
-          size=$(stat -c%s .pio/build/${{ matrix.board }}/firmware.bin)
-          echo "firmware.bin: $size bytes"
-          if [ "$size" -gt 129024 ]; then
-            echo "::error::Image overlaps the settings flash page (> 126 KB)"; exit 1
+          git diff --exit-code --stat -- Firmware/boards/${{ matrix.board }}/bootloader.bin || {
+            echo "::error::boards/${{ matrix.board }}/bootloader.bin differs from the bootloader built from src/bootloader: build ${{ matrix.board }}_boot and commit it"; exit 1; }
+          echo "bootloader.bin: $(stat -c%s Firmware/boards/${{ matrix.board }}/bootloader.bin) bytes (4096 max)"
+      # The firmware sits between the 4 KB CAN bootloader and the settings
+      # page, so it must stay below 122 KB (docs/firmware.md, "Flash layout").
+      # firmware_image.py fails the build too; this shows the number.
+      - name: Size check
+        working-directory: Firmware/.pio/build/${{ matrix.board }}
+        run: |
+          img=$(ls ${{ matrix.board }}-*.bin | grep -v -- -full)
+          size=$(stat -c%s "$img")
+          echo "$img: $size bytes of 124928"
+          if [ "$size" -gt 124928 ]; then
+            echo "::error::The firmware does not fit between the bootloader and the settings page (> 122 KB)"; exit 1
           fi
+      - name: CAN updater host test
+        working-directory: Firmware/tools/can-update
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -I. -I../../include test/updater_test.cpp BldcCanUpdater.cpp -o updater_test
+          ./updater_test $(ls ../../.pio/build/${{ matrix.board }}/${{ matrix.board }}-*.bin | grep -v -- -full)
+      # <board>-<version>.bin: the update image (CAN, CAN Bench "Update
+      # firmware", the controller). <board>-<version>-full.bin: bootloader +
+      # firmware, for USB DFU at 0x08000000.
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.board }}
-          path: Firmware/.pio/build/${{ matrix.board }}*/firmware.bin
+          path: |
+            Firmware/.pio/build/${{ matrix.board }}/${{ matrix.board }}-*.bin
+            Firmware/.pio/build/${{ matrix.board }}_test/${{ matrix.board }}_test-*-full.bin

@@ -18,6 +18,7 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 | 8 | 1.8 | Battery type and cell count (`PARAM_BATTERY_CELLS`, `PARAM_BATTERY_TYPE`); battery flags in the heartbeat (status flag bits 4–6); `ERR_BATTERY_LOW` |
 | 9 | 1.9 | CAN FD: the board answers in the format the host uses, up to FD with bit-rate switch at 5 Mbit/s (`CAP_CAN_FD`) |
 | 10 | 1.11 | The motor: identification (`CMD_MOTOR_ID`) and its parameters (`PARAM_POLE_PAIRS` … `PARAM_CURRENT_LIMIT`); battery type 3 = DC supply and 4 = not set (the new default) |
+| 11 | 1.12 | Firmware update over CAN: `CMD_FW_UPDATE` and the CAN bootloader (`BL_*`, driver state 4 = `BOOTLOADER`), `CAP_CAN_UPDATE`; the bootloader version in `CMD_GET_INFO` byte 6, the board ID in `CMD_GET_BOARD_INFO` page 0 byte 7. See [Firmware update over CAN](firmware-update.md) |
 
 ## Basics
 
@@ -29,7 +30,7 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 
 ## CAN FD (protocol 9)
 
-Firmware 1.9 can use CAN FD with a classic or an FD host, on the same IDs and with the same payloads (all frames are still at most 8 bytes):
+Firmware 1.9 can use CAN FD with a classic or an FD host, on the same IDs and with the same payloads (all frames are still at most 8 bytes, except the CAN bootloader's image data frames, up to 64):
 
 - **Arbitration phase** 1 Mbit/s, 87.5 % (as before). **Data phase** of frames with bit-rate switch (BRS): **5 Mbit/s, 75 %** sample point, with transmitter delay compensation. Both boards' transceivers (TJA1051T/3, ATA6561) are rated for 5 Mbit/s.
 - **The board answers in the host's format.** It starts in classic CAN and sends every frame (replies, heartbeat, telemetry, errors) in the format of the last frame the host sent to it: its current frame or its command ID. Classic in, classic out; FD with BRS in, FD with BRS out. A board never sends FD before it has received FD, so a classic CAN 2.0 host (EBS-SBR) works unchanged.
@@ -49,6 +50,7 @@ For node *n*:
 | `0x010 + (n−1)/2` | Host → boards | Target currents: 8 bytes = two floats, one for an odd node and one for the next even node |
 | `0x020 + n` | Host → board | Command frame `[CMD][payload…]` |
 | `0x100 + n` | Board → host | Telemetry, status and reply frames `[CMD][payload…]` |
+| `0x300 + n` | Host → board | Image data for the CAN bootloader (protocol 11, [Firmware update over CAN](firmware-update.md)) |
 
 (`(n−1)/2` is integer division.)
 
@@ -61,7 +63,7 @@ For node *n*:
 | … | … | … | … |
 | 15 | `0x017` (0–3) | `0x02F` | `0x10F` |
 
-The current frames have the lowest IDs, so they win arbitration over every other frame on the bus. The hardware filter on each board accepts only its own current frame and its own command ID.
+The current frames have the lowest IDs, so they win arbitration over every other frame on the bus. The hardware filter on each board accepts only its own current frame and its own command ID (and, in the CAN bootloader, its command and data IDs).
 
 **Upgrading from firmware 1.0/1.1:** those versions used left/right instead of node IDs, with the currents on `0x020` and the right board's telemetry on `0x100`. A board saved as left comes up as node 1 and right as node 2 (the saved byte is the same). Host code needs the new current frame (`0x010`) and right telemetry (`0x102`) IDs.
 
@@ -86,7 +88,7 @@ These are sent on the board's command ID (`0x021` or `0x022`). The reply comes b
 
 | CMD | Name | Request | Reply |
 |---|---|---|---|
-| `0x20` | `CMD_GET_INFO` | `[0x20]` | `[0x20][protocol][fw major][fw minor][fw patch][image KB][0][0]` |
+| `0x20` | `CMD_GET_INFO` | `[0x20]` | `[0x20][protocol][fw major][fw minor][fw patch][image KB][bootloader version, 0 = none (protocol 11)][0]` |
 | `0x21` | `CMD_GET_CONFIG` | `[0x21][0 = active, 1 = pending]` | `[0x21][which][node ID, 0 = not set][config flags][zero electric angle, float]` |
 | `0x22` | `CMD_SET_PARAM` | `[0x22][param][float value]` | `[0x22][param][status][float value now]` |
 | `0x23` | `CMD_CALIBRATION` | `[0x23][1 = store, 2 = clear]` | `[0x23][op][status]` |
@@ -97,6 +99,8 @@ These are sent on the board's command ID (`0x021` or `0x022`). The reply comes b
 | `0x28` | `CMD_GET_PARAM` (protocol 5) | `[0x28][param]` | `[0x28][param][status][float value]`: saved parameters read the pending value, the others the value in use |
 | `0x29` | `CMD_COGGING` (protocol 7) | `[0x29][op]` | see [Anti-cogging](#anti-cogging-cmd_cogging-protocol-7) |
 | `0x2A` | `CMD_MOTOR_ID` (protocol 10) | `[0x2A][op]` | see [Motor identification](#motor-identification-cmd_motor_id-protocol-10) |
+| `0x2B` | `CMD_FW_UPDATE` (protocol 11) | `[0x2B][0xB0][0x07]` | `[0x2B][status]`, then (if OK) the board stops the motor and restarts in its CAN bootloader. 1 = no CAN bootloader, 2 = wrong key bytes. See [Firmware update over CAN](firmware-update.md) |
+| `0x50`–`0x55` | `BL_*` (protocol 11) | | Answered only by the CAN bootloader; the firmware NACKs them. See [Firmware update over CAN](firmware-update.md#protocol) |
 | | any other | | `[0xFE][command][1]` (`CMD_NACK`: not understood) |
 
 **Parameters (`CMD_SET_PARAM`, `CMD_GET_PARAM`):**
@@ -216,6 +220,7 @@ Hosts should check the length; anything past the bytes they know about can be ig
 | 1 | `IDLE` | Waiting for `CMD_START_FOC` |
 | 2 | `RUNNING` | FOC running and accepting current commands |
 | 3 | `FAULT` | FOC start failed. Send `CMD_START_FOC` to retry |
+| 4 | `BOOTLOADER` | In the CAN bootloader (protocol 11): heartbeat `[0x03][4][0][0][0]`, sent once at every reset and every 100 ms while it waits for an update ([Firmware update over CAN](firmware-update.md)) |
 
 ### Supply voltage (status bytes 3–4)
 
@@ -233,7 +238,7 @@ With this command a host can show and use any board without keeping its own list
 
 | Page | Reply |
 |---|---|
-| 0 | `[0x27][0][capabilities, uint32 big-endian][hardware rev][0]` |
+| 0 | `[0x27][0][capabilities, uint32 big-endian][hardware rev][board ID (protocol 11): 1 = BLDC-Driver v0.2, 2 = MiniFOC Mk2]` |
 | 1–5 | `[0x27][page][6 characters of the model name]`: characters 0–5, 6–11 and so on, NUL-padded after the end |
 | 6–7 | `[0x27][page][6 bytes of the serial number]` (protocol 7): the MCU's 96-bit unique ID, bytes 0–5 then 6–11 (its three 32-bit words, each big-endian). Shown as 24 hex digits, as the serial console's `config` prints it |
 | other | `[0xFE][0x27][2]` (bad value; also pages 6–7 before protocol 7) |
@@ -247,6 +252,7 @@ Capability bits:
 | 0 | `CAP_MEASURES_SUPPLY_VOLTAGE` | The heartbeat supply voltage is a measurement |
 | 1 | `CAP_MEASURES_INPUT_CURRENT` | The heartbeat carries the input current (bytes 5–6) |
 | 2 | `CAP_CAN_FD` | The board answers CAN FD frames in kind, with bit-rate switch at 5 Mbit/s ([CAN FD](#can-fd-protocol-9)) |
+| 3 | `CAP_CAN_UPDATE` | The board has the CAN bootloader: `CMD_FW_UPDATE` works ([Firmware update over CAN](firmware-update.md)) |
 
 New bits are added when a board gains something a host can use. A host should ignore bits it doesn't know. It should decide what to expect from the capability bits, never from the model name. Firmware before protocol 4 answers `CMD_GET_BOARD_INFO` with a NACK.
 

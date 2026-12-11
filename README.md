@@ -32,6 +32,7 @@ Each board page covers its features, pin mapping, connectors, jumpers and manufa
 - **Anti-cogging**: measures the motor's cogging once and cancels it.
 - **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack. Off by default, and can be set to "DC supply" for boards powered from a DC rail.
 - **Safety**: command timeout, watchdog, DRV8316 fault reporting, CAN bus-off recovery.
+- **Firmware updates over CAN** (classic or FD) through a small CAN bootloader, from CAN Bench or the robot's controller, so the boards don't need a USB cable once they're installed. An update that loses power halfway can simply be run again.
 - A **bench-test firmware** (`motor_test`) that brings up a new board or motor step by step.
 
 ## Repository layout
@@ -55,6 +56,7 @@ Folders are named after the board and revision (`bldc_driver_v02`, `minifoc_mk2`
 - **[Firmware guide](docs/firmware.md)**: building, flashing, first-time configuration, the serial console, tuning parameters, the bench-test firmware, and how boards and parts are defined (including adding a new board).
 - **[Test routines](docs/test-routines.md)**: step-by-step bench testing of a board, motor and encoder with the `motor_test` firmware, with expected readings and troubleshooting.
 - **[CAN protocol](docs/can-protocol.md)**: message IDs, frame formats, status and error codes, protocol versions, plus an example host program.
+- **[Firmware update over CAN](docs/firmware-update.md)**: the CAN bootloader, flash layout, update images and protocol, and the updater for the robot's controller.
 - **[CAN tools](docs/can-tools.md)**: driving, testing, monitoring and configuring boards over CAN from a PC with CAN Bench and this project's device profile.
 
 ## Quick start
@@ -69,7 +71,7 @@ Folders are named after the board and revision (`bldc_driver_v02`, `minifoc_mk2`
    pio run -e bldc_driver_v02 -t upload      # BLDC-Driver v0.2
    pio run -e minifoc_mk2 -t upload          # MiniFOC Mk2
    ```
-   In VS Code, pick the environment in the status bar first. The default environment is `bldc_driver_v02`.
+   In VS Code, pick the environment in the status bar first. The default environment is `bldc_driver_v02`. The upload writes the CAN bootloader and the firmware; later updates can go over CAN ([Firmware update over CAN](docs/firmware-update.md)).
 4. **Configure the board** over USB serial. The board boots unconfigured, with CAN disabled:
    ```bash
    pio device monitor

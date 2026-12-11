@@ -10,10 +10,11 @@
 // serial_console.h for the commands).
 //
 // Storage: STM32duino's EEPROM emulation, which uses the LAST 2 KB flash page
-// of the STM32G431CB (0x0801F800). The firmware image must therefore stay
-// below 126 KB. A DFU upload only erases the pages it writes, so the settings
-// survive reflashing; a full-chip erase (STM32CubeProgrammer / ST-Link) wipes
-// them and the board comes back up unconfigured.
+// of the STM32G431CB (0x0801F800). The firmware image (from 0x08001000, after
+// the CAN bootloader) must end below it: 122 KB. A DFU upload or a CAN update
+// only erases the pages it writes, so the settings survive reflashing; a
+// full-chip erase (STM32CubeProgrammer / ST-Link) wipes them and the board
+// comes back up unconfigured.
 
 struct BoardSettings {
     // CAN node ID, NODE_ID_MIN..NODE_ID_MAX; 0 = not set (CAN stays off).
@@ -111,7 +112,8 @@ bool loadBoardSettings();
 bool saveBoardSettings();
 
 // True if the firmware image extends into the settings flash page, i.e. the
-// image is over 126 KB. Checked at boot and before every save.
+// firmware (from 0x08001000, after the CAN bootloader) is over 122 KB.
+// Checked at boot and before every save.
 bool firmwareOverlapsSettings();
 
 // True once a node ID has been saved; CAN is only started when true.
@@ -131,7 +133,7 @@ bool validNodeId(int id);
 // anti-cogging table has been calibrated / cleared since the last save.
 bool settingsUnsaved();
 
-// Size of the firmware image in flash, in bytes.
+// Size of the firmware image in flash, in bytes (without the bootloader).
 uint32_t firmwareImageBytes();
 
 // Address of the flash page used for storage (for diagnostics).

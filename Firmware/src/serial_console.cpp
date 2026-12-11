@@ -115,7 +115,13 @@ void printConfig() {
     Serial.print(CAN_PROTOCOL_VERSION);
     Serial.print("), image ");
     Serial.print(firmwareImageBytes());
-    Serial.println(" bytes");
+    Serial.print(" bytes; ");
+    if (bootloaderVersion()) {
+        Serial.print("CAN bootloader v");
+        Serial.println(bootloaderVersion());
+    } else {
+        Serial.println("no CAN bootloader");
+    }
     Serial.print("Board:   ");
     Serial.print(BOARD_MODEL);
     Serial.print(" (hardware rev ");

@@ -1,0 +1,17 @@
+{
+  "name": "BldcCanUpdater",
+  "version": "1.0.0",
+  "description": "Updates BLDC-Driver / MiniFOC firmware over CAN or CAN FD (CAN bootloader, protocol 11)",
+  "keywords": ["can", "canfd", "bootloader", "firmware update"],
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "srcFilter": ["+<BldcCanUpdater.cpp>"]
+  },
+  "export": {
+    "include": ["BldcCanUpdater.h", "BldcCanUpdater.cpp", "library.json", "README.md"]
+  }
+}

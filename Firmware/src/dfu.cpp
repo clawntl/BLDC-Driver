@@ -7,10 +7,15 @@
 #include <IWatchdog.h>
 
 #include "board_config.h"
+#include "firmware_layout.h"
 
-// Magic left in a TAMP backup register to ask the next boot to go straight to
-// the bootloader. Backup registers keep their contents across a system reset.
-static constexpr uint32_t DFU_REQUEST_MAGIC = 0xDF00B007;
+// DFU_REQUEST_MAGIC (firmware_layout.h) is left in a TAMP backup register to
+// ask the next boot to go straight to the ST bootloader. Backup registers
+// keep their contents across a system reset. With the CAN bootloader
+// installed, it sees the request first and does the jump itself.
+
+// The firmware must be linked where the CAN bootloader starts it.
+static_assert(VECT_TAB_OFFSET == APP_OFFSET, "board_build.flash_offset (board.ini) must be APP_OFFSET (firmware_layout.h)");
 
 static void enableBackupRegisterAccess() {
     __HAL_RCC_PWR_CLK_ENABLE();
@@ -55,6 +60,14 @@ static void jumpToBootloader() {
     // System memory bootloader start
     uint32_t bootAddr = 0x1FFF0000;
 
+    // Its interrupts must use its own vector table. The ST bootloader takes
+    // VTOR as it finds it, and the firmware (linked after the CAN bootloader)
+    // set it to APP_BASE: USB DFU then never enumerates. VTOR 0 = the
+    // remapped system memory, as after a reset.
+    SCB->VTOR = 0;
+    __DSB();
+    __ISB();
+
     // Load stack pointer and reset vector
     uint32_t sp = *(__IO uint32_t*)(bootAddr);
     uint32_t rv = *(__IO uint32_t*)(bootAddr + 4);
@@ -67,6 +80,16 @@ static void jumpToBootloader() {
 }
 
 void rebootToDFU() {
+    if (bootloaderVersion()) {
+        // The CAN bootloader enters the ST bootloader right after the reset,
+        // from (almost) the reset state, as BOOT0 would. A direct jump from
+        // the running firmware no longer brought up USB DFU once the firmware
+        // moved after the CAN bootloader. The reset also stops the watchdog
+        // and puts the PWM outputs back into their reset (Hi-Z) state.
+        enableBackupRegisterAccess();
+        TAMP->BKP0R = DFU_REQUEST_MAGIC;
+        softwareReset();
+    }
     if (IWatchdog.isEnabled()) {
         // The IWDG can't be stopped, but a system reset does stop it (it is
         // software-started). Reset, and let checkDfuRequestAtBoot() do the
@@ -138,3 +161,16 @@ void checkDfuButton() {
 void initDfuButton() { }
 void checkDfuButton() { }
 #endif
+
+uint8_t bootloaderVersion() {
+    const volatile uint32_t *v = reinterpret_cast<const volatile uint32_t *>(FLASH_START_ADDR);
+    if (v[7] != BOOTLOADER_MAGIC || v[9] != BOARD_ID) return 0;
+    const uint32_t version = v[8];
+    return version > 255 ? 255 : (uint8_t)version;
+}
+
+void rebootToCanBootloader() {
+    enableBackupRegisterAccess();
+    TAMP->BKP1R = BL_REQUEST_STAY;
+    softwareReset();
+}
