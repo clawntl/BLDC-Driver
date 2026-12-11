@@ -14,8 +14,8 @@ inside `loopFOC()`/`move()` must not slow it down:
 - Measure before and after any change that touches the loop: `config` (or `cur`) on the serial
   console shows `FOC loop … Hz` while FOC runs (`start`), and CAN `PARAM_FOC_LOOP_HZ` reads it.
   Note the numbers in the commit message.
-- Reference (MiniFOC Mk2, inline current sense, fast ADC reads): ~15.4 kHz; `loopFOC()` ~44 µs,
-  `move()` ~9 µs. Before the fast ADC reads it was ~2 kHz.
+- Reference: MiniFOC Mk2 (inline current sense, fast ADC reads) ~15.4 kHz, `loopFOC()` ~44 µs,
+  `move()` ~9 µs (before the fast ADC reads: ~2 kHz); BLDC-Driver v0.2 (low-side) ~17.2 kHz.
 
 ## Build
 

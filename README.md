@@ -16,7 +16,7 @@ This repository holds the hardware for each board and one firmware that runs on 
 | **5 V supply** | DRV8316 buck | AP63205 buck; can run from USB alone |
 | **Power input** | 2-pin, 5–35 V | XT30, 5–35 V |
 | **CAN** | TJA1051T/3, 2 × JST-PH, jumper termination | ATA6561, JST-GH, solder-jumper termination |
-| **FOC loop** | not measured yet | ~15 kHz (firmware 1.9) |
+| **FOC loop** | ~17 kHz | ~15 kHz (firmware 1.9+) |
 | **Extras** | User button (DFU), SPI3 header | I²C and SPI3 headers, RGB LEDs, footprints for an IMU and a BME280 |
 | **Firmware environment** | `bldc_driver_v02` | `minifoc_mk2` |
 
