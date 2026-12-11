@@ -25,7 +25,7 @@ MiniFOC is a round, motor-mounted version of BLDC-Driver: the same **STM32G431**
 | **Power monitor** | INA226 on a 3 mΩ shunt (bus voltage, current and power over I²C, address `0x40`) |
 | **Position sensor** | AS5047P 14-bit magnetic encoder, centred on the bottom of the board |
 | **Optional sensors** | LSM6DSV16X 6-axis IMU (SPI3) and BME280 temperature/humidity/pressure sensor (I²C, `0x76`). Normally not fitted; the firmware doesn't use them yet |
-| **Communication** | CAN FD-capable ATA6561 transceiver on a JST-GH 3-pin connector, with solder-jumper 120 Ω termination. The firmware uses 1 Mbit/s classic CAN |
+| **Communication** | CAN FD-capable ATA6561 transceiver on a JST-GH 3-pin connector, with solder-jumper 120 Ω termination. The firmware runs 1 Mbit/s classic CAN, or CAN FD with a 5 Mbit/s data phase when the host uses FD (firmware 1.9+) |
 | **Other I/O** | USB-C, SWD pads, SPI3 header (JST-SH 6-pin), I²C header (JST-SH 4-pin), BOOT and RST buttons, two WS2812B-2020 RGB LEDs, status LEDs |
 | **Board** | 40 mm diameter, 4 layers, 4 × M2.5 mounting holes on a 24 mm square (34 mm PCD) |
 
@@ -93,7 +93,7 @@ As on BLDC-Driver, the firmware drives both SPI1 chip selects high before any SP
 
 The firmware is the same as on every other board; only [`board_config.h`](../../Firmware/boards/minifoc_mk2/board_config.h) differs. What that means on MiniFOC:
 
-- **Current sense:** SimpleFOC `InlineCurrentSense` with the 3 mΩ shunts and 50 V/V INA241A3 amplifiers. Offsets are calibrated with the power stage off; expect about 1.65 V at zero current (`cs` in `motor_test`).
+- **Current sense:** SimpleFOC `InlineCurrentSense` with the 3 mΩ shunts and 50 V/V INA241A3 amplifiers. Offsets are calibrated with the power stage off; expect about 1.65 V at zero current (`cs` in `motor_test`). The firmware replaces SimpleFOC's `analogRead()` for these reads with direct ADC1 conversions (set up once, 12-bit, ~1.5 µs each instead of ~150 µs): the FOC loop runs at about 15 kHz instead of 2 kHz, and the three phases are read close together, so the q/d split is right at speed.
 - **Supply:** the INA226 provides the supply voltage, both at boot (PWM scaling) and every 100 ms for the CAN heartbeat. It averages in hardware, so there is no software filter. It also measures input current, which the board reports in the heartbeat (`CAP_MEASURES_INPUT_CURRENT`) and on the `config` console command.
 - **DRV8316 buck:** switched off, because 5 V comes from the AP63205.
 - **CAN transceiver:** powered from PC13, which the firmware drives high at boot and low just before a software reset, so a reset doesn't land in the DFU bootloader.

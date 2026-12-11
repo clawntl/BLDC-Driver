@@ -23,7 +23,7 @@ An **AS5048A** magnetic encoder sits on a break-away tab. With the tab removed, 
 | **Supply** | 5–35 V DC. The DRV8316 buck converter generates 5 V, and an XC6206 LDO generates 3.3 V |
 | **Current sense** | DRV8316 integrated low-side current-sense amplifiers on all three phases |
 | **Position sensor** | AS5048A 14-bit magnetic encoder (SPI1) on a break-away tab, or an external sensor via the SPI1 header |
-| **Communication** | CAN via a TJA1051T/3 transceiver (FDCAN capable up to 5 Mbit/s; the firmware uses 1 Mbit/s classic CAN). Two JST-PH connectors allow daisy-chaining |
+| **Communication** | CAN via a TJA1051T/3 transceiver (rated for 5 Mbit/s: the firmware runs 1 Mbit/s classic CAN, or CAN FD with a 5 Mbit/s data phase when the host uses FD, firmware 1.9+). Two JST-PH connectors allow daisy-chaining |
 | **CAN termination** | Optional split 120 Ω termination, set with two jumpers |
 | **Other I/O** | USB-C (CDC serial console + DFU flashing), SWD header, SPI3 header, user button, user LED, power LED |
 | **Supply sensing** | 100 kΩ / 10 kΩ divider on VIN, read by the MCU (PA3) |

@@ -140,6 +140,9 @@ void printConfig() {
         if (!canStarted())    Serial.print("  [NOT STARTED]");
         else if (canBusOff()) Serial.print("  [BUS-OFF]");
         Serial.println();
+        Serial.print("         1 Mbit/s (CAN FD data 5 Mbit/s); sending ");
+        Serial.print(canTxFormat());
+        Serial.println(" (the host's format)");
     } else {
         Serial.println("CAN:     off (board not configured - `set node 1-15`, then `save`)");
     }
