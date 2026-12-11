@@ -221,7 +221,7 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 
 ### Status LED
 
-On boards with [RGB LEDs](#rgb-leds) this LED stays off.
+On boards with [RGB LEDs](#rgb-leds-firmware-110) this LED stays off.
 
 | Pattern | Meaning |
 |---|---|
@@ -230,7 +230,7 @@ On boards with [RGB LEDs](#rgb-leds) this LED stays off.
 | Solid on | FOC running |
 | Double blink every second | FOC start failed (send `CMD_START_FOC` to retry) |
 
-### RGB LEDs
+### RGB LEDs (firmware 1.10)
 
 Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the board header) show the state on all of them, and the plain status LED stays off. The first row that applies wins:
 
@@ -247,7 +247,7 @@ Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the boar
 | Red, double blink | FOC start failed (send `CMD_START_FOC` to retry) |
 | Blue, fast blink | Unconfigured: set a node ID and save |
 
-The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again and again, back to back (every ~0.4 ms), even when nothing changed, because the 3.3 V data line into the 5 V LEDs is below their input threshold (0.7 x VDD = 3.5 V) and now and then a frame is read wrongly: resent, a bad frame lasts 0.4 ms instead of showing as a flash. (A board revision should drive the data line at 5 V, e.g. a 74AHCT1G125 buffer, or power the first LED through a diode.) On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs as without them (1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
+The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again and again, back to back (every ~0.4 ms), even when nothing changed, because the 3.3 V data line into the 5 V LEDs is below their input threshold (0.7 x VDD = 3.5 V) and now and then a frame is read wrongly: resent, a bad frame lasts 0.4 ms instead of showing as a flash. (A board revision should drive the data line at 5 V, e.g. a 74AHCT1G125 buffer, or power the first LED through a diode.) On a MiniFOC Mk2 running FOC, the loop rate is the same with the LEDs as without them (15,625 Hz with firmware 1.10; 15.4–16.1 kHz without the LEDs). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
 
 ## Configuration (`Firmware/include/motor_config.h`)
 
@@ -394,7 +394,7 @@ Settings live in the **last 2 KB flash page** (0x0801F800), so the firmware imag
 
 `board_upload.maximum_size = 129024` (in each board's `board.ini`) makes a build that would overlap the settings page fail at build time.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes, ~25 KB left; MiniFOC Mk2 1.9.0: 103,976 bytes):
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes, ~25 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes):
 
 | | Saves (approx.) |
 |---|---|

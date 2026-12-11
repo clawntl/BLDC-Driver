@@ -70,7 +70,7 @@ As on BLDC-Driver, the firmware drives both SPI1 chip selects high before any SP
 | SPI3 SCK / MISO / MOSI / NSS | PB3 / PB4 / PB5 / PA4 | SPI3 header |
 | IMU CS | PB6 | Optional LSM6DSV16X on SPI3 |
 | User LED | PB2 | Active high. Status LED, see [LED patterns](../firmware.md#status-led) |
-| RGB LEDs | PA3 | WS2812B-2020 data in, two LEDs chained (D5, then D3), powered from +5 V. Both show the driver state and battery problems, see [RGB LEDs](../firmware.md#rgb-leds) |
+| RGB LEDs | PA3 | WS2812B-2020 data in, two LEDs chained (D5, then D3), powered from +5 V. Both show the driver state and battery problems, see [RGB LEDs](../firmware.md#rgb-leds-firmware-110) |
 | SWD | PA13 SWDIO, PA14 SWCLK, NRST | Pads |
 
 ## Connectors, buttons and jumpers

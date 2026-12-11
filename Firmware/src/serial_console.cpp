@@ -397,11 +397,18 @@ static void handleLine(char *line) {
     else if (!strcasecmp(line, "cog"))    cmdCog(args);
     else if (!strcasecmp(line, "battery")) Battery::printStatus(Serial);
     else if (!strcasecmp(line, "led")) {
-        unsigned r, g, b;
+        // No sscanf(): it pulls in newlib's stdio (~3 KB), see nextToken().
+        long c[3] = { -1, -1, -1 };
+        bool ok = true;
+        for (int i = 0; i < 3 && ok; i++) {
+            char *a = nextToken(i == 0 ? args : nullptr, " ");
+            char *end = nullptr;
+            c[i] = a ? strtol(a, &end, 10) : -1;
+            ok = a && end != a && !*end && c[i] >= 0 && c[i] <= 255;
+        }
         if (!strcasecmp(args, "test")) RgbStatus::startTest(Serial);
         else if (!strcasecmp(args, "auto")) RgbStatus::hold(false, 0, 0, 0, Serial);
-        else if (sscanf(args, "%u %u %u", &r, &g, &b) == 3 && r < 256 && g < 256 && b < 256)
-            RgbStatus::hold(true, r, g, b, Serial);
+        else if (ok && !nextToken(nullptr, " ")) RgbStatus::hold(true, c[0], c[1], c[2], Serial);
         else Serial.println("usage: led test | led <r> <g> <b> (0-255) | led auto");
     }
     else if (!strcasecmp(line, "save"))   cmdSave();

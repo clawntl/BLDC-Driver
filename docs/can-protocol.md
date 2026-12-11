@@ -25,7 +25,7 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 - **Floats:** IEEE-754 single precision, **big-endian** (most significant byte first).
 - **Units:** current in amps, velocity in rad/s (shaft).
 - Each board has a **node ID** from 1 to 15, so up to 15 boards can share a bus. A board starts CAN only after its node ID has been saved, over the [serial console](firmware.md#first-time-setup) or (once it has one) over CAN.
-
+
 ## CAN FD (protocol 9)
 
 Firmware 1.9 can use CAN FD with a classic or an FD host, on the same IDs and with the same payloads (all frames are still at most 8 bytes):
