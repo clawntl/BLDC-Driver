@@ -14,4 +14,8 @@ void update();
 // chain order and colour order can be checked by eye. Prints what to expect.
 void startTest(Print &out);
 
+// `led <r> <g> <b>` / `led auto`: hold one colour on all LEDs (0-255, before
+// RGB_LED_BRIGHTNESS) until `led auto`; not saved.
+void hold(bool on, uint8_t r, uint8_t g, uint8_t b, Print &out);
+
 } // namespace RgbStatus

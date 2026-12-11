@@ -69,6 +69,8 @@ Rgb statusColour(uint32_t t) {
 uint32_t lastUpdate = 0;
 uint32_t testStart = 0;
 bool testing = false;
+bool holding = false;
+Rgb held = OFF;
 
 // `led test`: 4 steps of 1 s; LED i shows colour (step + i) % 4.
 constexpr Rgb TEST[4] = { RED, GREEN, BLUE, WHITE };
@@ -96,7 +98,7 @@ void update() {
             }
         }
         if (!testing) {
-            const Rgb c = statusColour(t);
+            const Rgb c = holding ? held : statusColour(t);
             for (uint8_t i = 0; i < RgbLed::count(); i++) RgbLed::set(i, c.r, c.g, c.b);
         }
     }
@@ -125,6 +127,22 @@ void startTest(Print &out) {
     testing = true;
 }
 
+void hold(bool on, uint8_t r, uint8_t g, uint8_t b, Print &out) {
+    if (!RgbLed::available()) {
+        out.println("This board has no RGB LEDs.");
+        return;
+    }
+    holding = on;
+    held = { r, g, b };
+    if (on) {
+        out.print("RGB LEDs held at ");
+        out.print(r); out.print(' '); out.print(g); out.print(' '); out.print(b);
+        out.println(" until `led auto`");
+    } else {
+        out.println("RGB LEDs show the status");
+    }
+}
+
 } // namespace RgbStatus
 
 #else // no RGB LEDs on this board
@@ -132,6 +150,7 @@ void startTest(Print &out) {
 namespace RgbStatus {
 void update() {}
 void startTest(Print &out) { out.println("This board has no RGB LEDs."); }
+void hold(bool, uint8_t, uint8_t, uint8_t, Print &out) { out.println("This board has no RGB LEDs."); }
 } // namespace RgbStatus
 
 #endif

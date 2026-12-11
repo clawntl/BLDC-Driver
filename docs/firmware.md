@@ -88,6 +88,7 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `set battery lipo\|lihv\|liion` | Battery type (default `lipo`). Applies at once |
 | `battery` | Battery state and the pack voltage of each threshold |
 | `led test` | RGB LEDs (MiniFOC Mk2): each LED red, green, blue and white in turn, 1 s per step, to check the chain and colour order by eye |
+| `led <r> <g> <b>` / `led auto` | RGB LEDs: hold one colour (0-255 each, scaled by `RGB_LED_BRIGHTNESS`) until `led auto`; not saved |
 | `cur` | Show the current loop in use and the FOC loop rate |
 | `cur defaults` | Current loop back to the defaults (applies at once) |
 | `cal store` | Keep this boot's FOC alignment (FOC must already be running) |
@@ -244,7 +245,7 @@ Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the boar
 | Red, double blink | FOC start failed (send `CMD_START_FOC` to retry) |
 | Blue, fast blink | Unconfigured: set a node ID and save |
 
-The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms) and only sent when they change. On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs refreshing every 20 ms as without them (1,969 vs 1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
+The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again every 2 ms even when nothing changed, because the 3.3 V data line into the 5 V LEDs is close to their input threshold and a frame now and then is read wrongly: resent, a bad frame lasts 2 ms instead of showing as a flash. On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs as without them (1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
 
 ## Configuration (`Firmware/include/motor_config.h`)
 
