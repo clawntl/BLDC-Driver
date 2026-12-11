@@ -63,6 +63,12 @@
 // no flags, and FOC may start (it then runs from whatever supply there is).
 #define BATTERY_ABSENT_V_PER_CELL   1.5f
 
+// RGB LEDs (boards with RGB_LED, see docs/firmware.md#rgb-leds). Brightness
+// scales every colour, 0-255 (the WS2812B-2020s are bright at 255). The
+// colours are worked out this often and only sent when they change.
+#define RGB_LED_BRIGHTNESS          40
+#define RGB_LED_UPDATE_MS           20
+
 // Motor phase current limit, in Amps.
 #define MOTOR_CURRENT_LIMIT 2.0f
 

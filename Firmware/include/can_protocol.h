@@ -33,19 +33,29 @@
 // 7 = anti-cogging (CMD_COGGING, PARAM_COG_COMP) and the MCU serial number
 //     (CMD_GET_BOARD_INFO pages 6-7);
 // 8 = battery type and cell count (PARAM_BATTERY_*), the STATUS_FLAG_BATTERY_*
-//     heartbeat flags and ERR_BATTERY_LOW.
-#define CAN_PROTOCOL_VERSION 8
+//     heartbeat flags and ERR_BATTERY_LOW;
+// 9 = CAN FD: the driver answers in the format the host uses (CAP_CAN_FD).
+#define CAN_PROTOCOL_VERSION 9
 
 // Firmware version, reported by CMD_GET_INFO and the serial `config` command.
 #define FIRMWARE_VERSION_MAJOR 1
-#define FIRMWARE_VERSION_MINOR 8
+#define FIRMWARE_VERSION_MINOR 10
 #define FIRMWARE_VERSION_PATCH 0
 
 // Scale of the d current in CMD_SHAFT_VELOCITY: 16 mA per count, +-2.03 A.
 #define D_CURRENT_LSB_MA 16
 
-#define CAN_BIT_RATE     1'000'000 // 1 Mbit/s classic CAN 2.0B (no FD / bit rate switch used)
-#define CAN_SAMPLE_POINT 88        // % ; resolves to an exact 87.5% sample point at this bit rate/clock
+// Arbitration phase: 1 Mbit/s, 87.5 %. Classic CAN 2.0B frames use only this.
+// CAN FD frames with bit-rate switch send their data at CAN_FD_DATA_FACTOR x
+// that (5 Mbit/s, sample point CAN_FD_DATA_SAMPLE_POINT). The driver starts in
+// classic CAN and sends in the format of the host's last frame to it
+// (classic, FD, FD with bit-rate switch); after CAN_FD_FALLBACK_MS without
+// one it goes back to classic. Same IDs and payloads in every format.
+#define CAN_BIT_RATE              1'000'000
+#define CAN_SAMPLE_POINT_PERMILLE 875
+#define CAN_FD_DATA_FACTOR        DataBitRateFactor::x5
+#define CAN_FD_DATA_SAMPLE_POINT  75   // %
+#define CAN_FD_FALLBACK_MS        1000
 
 enum CAN_CMD : uint8_t {
     // Driver -> host, every SHAFT_VELOCITY_TELEMETRY_INTERVAL_US while FOC runs.
@@ -265,6 +275,7 @@ enum ConfigFlag : uint8_t {
 enum BoardCapability : uint32_t {
     CAP_MEASURES_SUPPLY_VOLTAGE = 1u << 0, // heartbeat supply mV is a measurement
     CAP_MEASURES_INPUT_CURRENT  = 1u << 1, // heartbeat bytes 5-6: input current in mA
+    CAP_CAN_FD                  = 1u << 2, // answers CAN FD (+ bit-rate switch, 5 Mbit/s data) in kind
 };
 
 enum DriverState : uint8_t {

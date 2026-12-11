@@ -16,14 +16,28 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 | 6 | 1.6 | The measured q and d currents in `CMD_SHAFT_VELOCITY` (8 bytes) |
 | 7 | 1.7 | Anti-cogging: `CMD_COGGING`, `PARAM_COG_COMP`; the board's serial number (`CMD_GET_BOARD_INFO` pages 6–7) |
 | 8 | 1.8 | Battery type and cell count (`PARAM_BATTERY_CELLS`, `PARAM_BATTERY_TYPE`); battery flags in the heartbeat (status flag bits 4–6); `ERR_BATTERY_LOW` |
+| 9 | 1.9 | CAN FD: the board answers in the format the host uses, up to FD with bit-rate switch at 5 Mbit/s (`CAP_CAN_FD`) |
 
 ## Basics
 
 
-- **Bus:** classic CAN 2.0, standard 11-bit IDs, **1 Mbit/s**, 87.5 % sample point (no FD or bit-rate switching).
+- **Bus:** standard 11-bit IDs, **1 Mbit/s**, 87.5 % sample point. Classic CAN 2.0 by default; CAN FD optional, see [CAN FD](#can-fd-protocol-9).
 - **Floats:** IEEE-754 single precision, **big-endian** (most significant byte first).
 - **Units:** current in amps, velocity in rad/s (shaft).
 - Each board has a **node ID** from 1 to 15, so up to 15 boards can share a bus. A board starts CAN only after its node ID has been saved, over the [serial console](firmware.md#first-time-setup) or (once it has one) over CAN.
+
+## CAN FD (protocol 9)
+
+Firmware 1.9 can use CAN FD with a classic or an FD host, on the same IDs and with the same payloads (all frames are still at most 8 bytes):
+
+- **Arbitration phase** 1 Mbit/s, 87.5 % (as before). **Data phase** of frames with bit-rate switch (BRS): **5 Mbit/s, 75 %** sample point, with transmitter delay compensation. Both boards' transceivers (TJA1051T/3, ATA6561) are rated for 5 Mbit/s.
+- **The board answers in the host's format.** It starts in classic CAN and sends every frame (replies, heartbeat, telemetry, errors) in the format of the last frame the host sent to it: its current frame or its command ID. Classic in, classic out; FD with BRS in, FD with BRS out. A board never sends FD before it has received FD, so a classic CAN 2.0 host (EBS-SBR) works unchanged.
+- **Back to classic after 1 s of silence.** When no frame from the host has arrived for 1 s, the board goes back to classic, so a host that is replaced by a classic one (or restarted in classic mode) is not met with FD frames it can't receive.
+- A host that wants FD sends FD with BRS from its first frame on (a command, or the current frames). With current frames at a few hundred Hz the board stays in FD; when the host is idle the heartbeat drops to classic until the next command.
+- Don't mix: a classic-only CAN 2.0 node treats every FD frame on the bus as an error. All nodes on an FD bus must be FD-capable (or FD-tolerant).
+- The serial console's `config` shows the format the board is sending in.
+
+An 8-byte frame takes about 110–130 µs of bus time in classic CAN at 1 Mbit/s and about 50 µs as FD with BRS at 5 Mbit/s (the arbitration and acknowledge bits stay at 1 Mbit/s), so FD carries a bit more than twice as many frames.
 
 ## Identifiers
 
@@ -206,6 +220,7 @@ Capability bits:
 |---|---|---|
 | 0 | `CAP_MEASURES_SUPPLY_VOLTAGE` | The heartbeat supply voltage is a measurement |
 | 1 | `CAP_MEASURES_INPUT_CURRENT` | The heartbeat carries the input current (bytes 5–6) |
+| 2 | `CAP_CAN_FD` | The board answers CAN FD frames in kind, with bit-rate switch at 5 Mbit/s ([CAN FD](#can-fd-protocol-9)) |
 
 New bits are added when a board gains something a host can use. A host should ignore bits it doesn't know. It should decide what to expect from the capability bits, never from the model name. Firmware before protocol 4 answers `CMD_GET_BOARD_INFO` with a NACK.
 

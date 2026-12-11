@@ -87,6 +87,8 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `set cells 2-5\|off` | Battery cells in series; `off` = not set, no battery checks (the default). Applies at once |
 | `set battery lipo\|lihv\|liion` | Battery type (default `lipo`). Applies at once |
 | `battery` | Battery state and the pack voltage of each threshold |
+| `led test` | RGB LEDs (MiniFOC Mk2): each LED red, green, blue and white in turn, 1 s per step, to check the chain and colour order by eye |
+| `led <r> <g> <b>` / `led auto` | RGB LEDs: hold one colour (0-255 each, scaled by `RGB_LED_BRIGHTNESS`) until `led auto`; not saved |
 | `cur` | Show the current loop in use and the FOC loop rate |
 | `cur defaults` | Current loop back to the defaults (applies at once) |
 | `cal store` | Keep this boot's FOC alignment (FOC must already be running) |
@@ -202,7 +204,9 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 1. **Boot.** The firmware waits up to 0.5 s for a serial terminal, loads settings, starts CAN (if the board is configured), measures VIN and configures the DRV8316. The motor is **not** energised yet.
 2. **Idle.** The board waits for `CMD_START_FOC` over CAN (or `start` on the console) and sends a status heartbeat every 100 ms, which includes the live supply voltage.
 3. **Start.** The board writes the DRV8316 registers again, in case the board booted on USB power before the motor supply was connected. It then runs `motor.init()`, current-sense initialisation and `initFOC()`. With a stored alignment this takes about 0.3 s on the v0.2 and about 3 s on the MiniFOC Mk2: the sensor alignment is skipped, and on the DRV8316 board so is SimpleFOC's current-sense check (`driverAlign()`, which pulses phases A and B for ~2.2 s and twitches the wheel). The phase-to-ADC wiring is fixed on the PCB, so instead the zero-current offsets are checked against `CURRENT_SENSE_OFFSET_MIN_V`/`_MAX_V`. Without a stored alignment both checks run, which takes a few seconds and turns the wheel. The serial console prints how long each part of the start took. CAN frames received during the start are discarded. The result is reported as a `CMD_START_FOC` reply, and a `CMD_ERROR` frame is sent on failure. A failed start can be retried. With a battery set, the start is refused while the battery is LOW (see [Battery](#battery-firmware-18)).
-4. **Running.** The board runs FOC current (torque) control. Target current comes from the board's current frame and is clamped to ±`MOTOR_CURRENT_LIMIT`. Shaft velocity is sent every 10 ms.
+4. **Running.** The board runs FOC current (torque) control. Target current comes from the board's current frame and is clamped to ±`MOTOR_CURRENT_LIMIT`. Shaft velocity is sent every 10 ms. The FOC loop runs as fast as `loop()` goes round: about 15–16 kHz on the MiniFOC Mk2 (firmware 1.9; `config` or `cur` shows it, CAN `PARAM_FOC_LOOP_HZ` reads it). Nothing in `loop()` may block: see [`CLAUDE.md`](../CLAUDE.md).
+
+**CAN format (firmware 1.9).** The board talks classic CAN, or CAN FD with a 5 Mbit/s data phase, whichever the host uses: every frame it sends goes out in the format of the host's last frame to it, and after 1 s without one it goes back to classic. See [CAN FD](can-protocol.md#can-fd-protocol-9).
 
 ### Safety features
 
@@ -217,12 +221,33 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 
 ### Status LED
 
+On boards with [RGB LEDs](#rgb-leds-firmware-110) this LED stays off.
+
 | Pattern | Meaning |
 |---|---|
 | Fast blink (5 Hz) | Unconfigured: set a node ID and save |
 | Short blip every second | Idle, waiting for `CMD_START_FOC` |
 | Solid on | FOC running |
 | Double blink every second | FOC start failed (send `CMD_START_FOC` to retry) |
+
+### RGB LEDs (firmware 1.10)
+
+Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the board header) show the state on all of them, and the plain status LED stays off. The first row that applies wins:
+
+| Colour | Meaning |
+|---|---|
+| Red | The DRV8316 reports a fault |
+| Red, fast blink | Battery CRITICAL |
+| Amber, slow blink | Battery LOW: FOC won't start |
+| Magenta, slow blink | Battery MISMATCH: above full charge, check the cell count and type |
+| Magenta, breathing | Anti-cogging calibration running |
+| Green | FOC running, current commands arriving |
+| Amber | FOC running, but no current command for `COMMAND_TIMEOUT_MS` (0 A applied) |
+| Green, breathing | Idle, waiting for `CMD_START_FOC` |
+| Red, double blink | FOC start failed (send `CMD_START_FOC` to retry) |
+| Blue, fast blink | Unconfigured: set a node ID and save |
+
+The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again and again, back to back (every ~0.4 ms), even when nothing changed, because the 3.3 V data line into the 5 V LEDs is below their input threshold (0.7 x VDD = 3.5 V) and now and then a frame is read wrongly: resent, a bad frame lasts 0.4 ms instead of showing as a flash. (A board revision should drive the data line at 5 V, e.g. a 74AHCT1G125 buffer, or power the first LED through a diode.) On a MiniFOC Mk2 running FOC, the loop rate is the same with the LEDs as without them (15,625 Hz with firmware 1.10; 15.4–16.1 kHz without the LEDs). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
 
 ## Configuration (`Firmware/include/motor_config.h`)
 
@@ -240,6 +265,7 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 | `BATTERY_HYSTERESIS_V_PER_CELL` | 0.05 V | How far past a threshold the voltage must come back before a battery flag clears |
 | `BATTERY_MISMATCH_MARGIN` | 3 % | Above full charge by more than this = `BATTERY_MISMATCH` |
 | `BATTERY_ABSENT_V_PER_CELL` | 1.5 V | Below this per cell = no battery connected |
+| `RGB_LED_BRIGHTNESS` / `RGB_LED_UPDATE_MS` | 40 (of 255) / 20 ms | RGB LED brightness, and how often their colours are worked out (boards with RGB LEDs) |
 | `SHAFT_VELOCITY_TELEMETRY_INTERVAL_US` | 10 000 | Velocity telemetry period |
 | `COMMAND_TIMEOUT_MS` | 100 | Current command timeout |
 | `CAN_STATUS_INTERVAL_MS` | 100 | Heartbeat period |
@@ -250,7 +276,7 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 | `MOTOR_INIT_SETTLE_MS` | 10 | Replaces SimpleFOC's 2 × 500 ms waits in `BLDCMotor::init()` |
 | `CURRENT_SENSE_OFFSET_ROUNDS` | 250 | Current-sense offset readings at FOC start, 1 ms apart (SimpleFOC's default is 2000) |
 
-The CAN IDs and bit rate are in [`Firmware/include/can_protocol.h`](../Firmware/include/can_protocol.h). Hardware constants (pins, current-sense gain, `VSENS_CALIBRATION` and so on) are in the board headers, see [Boards](#boards).
+The CAN IDs and bit rates are in [`Firmware/include/can_protocol.h`](../Firmware/include/can_protocol.h). From firmware 1.9 the board also talks CAN FD (5 Mbit/s data phase), answering in whatever format the host uses, see [CAN FD](can-protocol.md#can-fd-protocol-9). Hardware constants (pins, current-sense gain, `VSENS_CALIBRATION` and so on) are in the board headers, see [Boards](#boards).
 
 ## Boards
 
@@ -288,6 +314,7 @@ Each kind of part has an interface in [`src/hw/`](../Firmware/src/hw) and one fi
 | `hw/encoder.h` | `encoder_as5048a.cpp`, `encoder_as5047p.cpp` | `ENCODER_AS5048A`, `ENCODER_AS5047P` |
 | `hw/current_sense.h` | `current_drv8316_lowside.cpp`, `current_inline.cpp` | `CURRENT_SENSE_DRV8316_LOWSIDE`, `CURRENT_SENSE_INLINE` |
 | `hw/supply.h` | `supply_vsens.cpp`, `supply_ina226.cpp` | `SUPPLY_SENSE_ADC_DIVIDER`, `SUPPLY_SENSE_INA226` |
+| `hw/rgb_led.h` | `rgb_ws2812.cpp` (WS2812B on a TIM2_CH4 pin, sent by DMA; does nothing without `RGB_LED`) | `RGB_LED` (optional) |
 
 Every part file is compiled for every board, but its contents are inside `#if defined(<its macro>)`, so only the parts the board header selects end up in the build. Choosing no part of a kind gives an "undefined reference" link error, and choosing two gives a "multiple definition" error.
 
@@ -301,7 +328,7 @@ The rest of the firmware only uses the interfaces, so it never checks which boar
   - an encoder with `ENCODER_SPI_HZ`;
   - a current sense, either `CURRENT_SENSE_MV_PER_A` and `DRV8316_CSA_GAIN`, or `CURRENT_SENSE_SHUNT_OHMS` and `CURRENT_SENSE_GAIN`, plus `CURRENT_SENSE_OFFSET_HINT` for `motor_test`;
   - a supply sensor with its pins and constants (`V_SENS`, `VSENS_*`, or `I2C1_*`, `INA226_*`).
-- Optional: `DRV8316_BUCK_VOLTAGE`, and `HAS_DFU_BUTTON` with `DFU_BUTTON`.
+- Optional: `DRV8316_BUCK_VOLTAGE`, `HAS_DFU_BUTTON` with `DFU_BUTTON`, and `RGB_LED` (a TIM2_CH4 pin) with `RGB_LED_COUNT` for WS2812B RGB LEDs.
 
 Build flags that the STM32 core reads, rather than our code, go in `board.ini`: `USB_PRODUCT`, and on BLDC-Driver `ADC_SAMPLINGTIME`.
 
@@ -347,12 +374,13 @@ The host tools need no changes: they show the model name and use the capability 
 |---|---|
 | `src/main.cpp` | `setup()` / `loop()`, status LED |
 | `src/motor_control.*` | SimpleFOC motor, driver, current sense and encoder; FOC start, command timeout, telemetry, fault polling |
-| `src/can_bus.*` | FDCAN setup and filters, frame encoding and decoding, heartbeat, bus-off recovery |
+| `src/can_bus.*` | FDCAN setup and filters, frame encoding and decoding, classic / FD (the host's format), heartbeat, bus-off recovery |
 | `src/board_settings.*` | Per-board settings in flash (EEPROM emulation, CRC-32 and version checked) |
 | `src/cogging.*` | Anti-cogging: calibration, the table (stored after the settings) and the compensation |
 | `src/battery.*` | Battery thresholds per type, the battery state and flags (the threshold logic is checked by `static_assert`s at build time) |
+| `src/rgb_status.*` | What the RGB LEDs show, and `led test` |
 | `src/serial_console.*` | Non-blocking USB serial command console |
-| `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
+| `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`, `rgb_led.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
 | `src/parts/` | One file per part, compiled in when the board header selects it |
 | `src/dfu.*` | Reboot into the ROM DFU bootloader (also with the watchdog running), DFU button |
 | `src/clock_config.cpp` | 160 MHz clock tree from the 16 MHz HSE |
@@ -366,7 +394,7 @@ Settings live in the **last 2 KB flash page** (0x0801F800), so the firmware imag
 
 `board_upload.maximum_size = 129024` (in each board's `board.ini`) makes a build that would overlap the settings page fail at build time.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes, ~27 KB left):
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes; 1.10.0: 103,704 bytes, ~25 KB left; MiniFOC Mk2 1.10.0: 106,536 bytes):
 
 | | Saves (approx.) |
 |---|---|

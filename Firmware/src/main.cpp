@@ -17,10 +17,14 @@
 #include "dfu.h"
 #include "cogging.h"
 #include "battery.h"
+#include "rgb_status.h"
+#include "hw/rgb_led.h"
 
 // LED patterns: unconfigured = fast blink (5 Hz), idle = short blip every
-// second, running = solid on, FOC start failed = double blink.
+// second, running = solid on, FOC start failed = double blink. Off on boards
+// with RGB LEDs, which show the state instead (rgb_status.cpp).
 static void updateStatusLed() {
+    if (RgbLed::available()) return;
     const uint32_t t = millis();
     bool on;
     switch (driverState()) {
@@ -66,6 +70,7 @@ void setup() {
     pinMode(SO_C, INPUT);
 
     pinMode(LED_BUILTIN, OUTPUT);
+    RgbLed::begin();
 
     // CAN transceiver on (HIGH = on on every board so far).
     pinMode(CAN_EN, OUTPUT);
@@ -77,7 +82,7 @@ void setup() {
 
     SimpleFOC_CORDIC_Config();
 
-    digitalWrite(LED_BUILTIN, HIGH);
+    if (!RgbLed::available()) digitalWrite(LED_BUILTIN, HIGH); // on while booting
 
     if (IWatchdog.isReset(true)) {
         Serial.println("WARNING: the last reset was caused by the watchdog (firmware stalled)");
@@ -121,6 +126,7 @@ void loop() {
     pollCAN();
 
     updateStatusLed();
+    RgbStatus::update();
 
     // Periodic reminder, since the boot message is easy to miss.
     static uint32_t lastReminderMs = 0;
