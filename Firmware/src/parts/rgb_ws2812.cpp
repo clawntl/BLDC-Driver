@@ -1,7 +1,7 @@
 // WS2812B RGB LEDs on a TIM2 channel 4 pin (MiniFOC Mk2: PA3, AF1), sent by
 // DMA. Board header: RGB_LED (pin), RGB_LED_COUNT.
 //
-// TIM2 runs freely with a period of one bit (1.25 us). Each update event
+// TIM2 runs freely with a period of one bit (1.40 us). Each update event
 // requests a DMA transfer of the next compare value (high time of that bit)
 // into CCR4; with the compare preload on, the value written at one update is
 // used for the following bit. The frame ends with zeros, so the line stays
@@ -31,7 +31,14 @@ namespace {
 constexpr uint8_t N = RGB_LED_COUNT;
 constexpr int BITS = N * 24;
 constexpr int TAIL = 2;                 // zero compare values: line low after the last bit
-constexpr uint32_t FRAME_US = (BITS + TAIL) * 5 / 4 + 1;
+// Bit timing [ns]. WS2812B-2020: T0H 220-380, T1H 580-1000, T0L/T1L 580-1000.
+// T1H sits well above its minimum: the data line is 3.3 V into a 5 V LED, so
+// the LED sees each high pulse a little shorter than it is sent, and a short
+// '1' read as a '0' made the LEDs flicker (T1H 650 ns, 1.25 us bits).
+constexpr uint32_t BIT_NS = 1400;
+constexpr uint32_t T0H_NS = 300;
+constexpr uint32_t T1H_NS = 800;
+constexpr uint32_t FRAME_US = (BITS + TAIL) * BIT_NS / 1000 + 1;
 constexpr uint32_t LATCH_US = 300;      // WS2812B-2020: reset (latch) > 280 us low
 
 DMA_Channel_TypeDef *const DMA_CH = DMA1_Channel6;
@@ -73,9 +80,10 @@ void begin() {
     }
 
     const uint32_t clk = timerClock();
-    const uint32_t period = clk / 800000;          // 1.25 us per bit
-    t0h = (clk / 1000000) * 30 / 100;             // 0.30 us (T0H 0.22-0.38 us)
-    t1h = (clk / 1000000) * 65 / 100;             // 0.65 us (T1H 0.58-1.0 us)
+    const uint32_t mhz = clk / 1000000;
+    const uint32_t period = mhz * BIT_NS / 1000;
+    t0h = mhz * T0H_NS / 1000;
+    t1h = mhz * T1H_NS / 1000;
 
     __HAL_RCC_TIM2_CLK_ENABLE();
     __HAL_RCC_DMAMUX1_CLK_ENABLE();
