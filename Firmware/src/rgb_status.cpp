@@ -39,10 +39,17 @@ Rgb breathe(Rgb c, uint32_t t, uint32_t period) {
 
 bool blink(uint32_t t, uint32_t period, uint32_t on) { return t % period < on; }
 
-// LED 1: what the driver is doing.
-Rgb driverColour(uint32_t t) {
+// One colour for both LEDs: the driver state, with battery problems first
+// (most urgent first).
+Rgb statusColour(uint32_t t) {
     const uint8_t flags = statusFlags();
     if (flags & STATUS_FLAG_DRIVER_FAULT) return RED;                       // DRV8316 fault
+    switch (Battery::state()) {
+        case Battery::State::Critical: return blink(t, 500, 250) ? RED : OFF;     // CRITICAL: fast red blink
+        case Battery::State::Low:      return blink(t, 1000, 500) ? AMBER : OFF;  // LOW: slow amber blink
+        case Battery::State::Mismatch: return blink(t, 1000, 500) ? MAGENTA : OFF; // above full charge
+        default: break;
+    }
     if (Cogging::calibrating()) return breathe(MAGENTA, t, 1000);           // anti-cogging calibration
     switch (driverState()) {
         case DRIVER_STATE_RUNNING:
@@ -56,18 +63,6 @@ Rgb driverColour(uint32_t t) {
         }
         default:
             return blink(t, 200, 100) ? BLUE : OFF;                         // unconfigured
-    }
-}
-
-// LED 2: the battery.
-Rgb batteryColour(uint32_t t) {
-    switch (Battery::state()) {
-        case Battery::State::Ok:        return GREEN;
-        case Battery::State::Low:       return AMBER;
-        case Battery::State::Critical:  return blink(t, 500, 250) ? RED : OFF;
-        case Battery::State::Mismatch:  return blink(t, 1000, 500) ? MAGENTA : OFF;
-        case Battery::State::NoBattery: return dim(WHITE, 60);                // USB power only
-        default:                        return OFF;                           // not set
     }
 }
 
@@ -101,10 +96,8 @@ void update() {
             }
         }
         if (!testing) {
-            const Rgb a = driverColour(t);
-            const Rgb b = batteryColour(t);
-            RgbLed::set(0, a.r, a.g, a.b);
-            if (RgbLed::count() > 1) RgbLed::set(1, b.r, b.g, b.b);
+            const Rgb c = statusColour(t);
+            for (uint8_t i = 0; i < RgbLed::count(); i++) RgbLed::set(i, c.r, c.g, c.b);
         }
     }
     RgbLed::show();

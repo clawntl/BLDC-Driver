@@ -3,8 +3,8 @@
 #include <Print.h>
 
 // What the RGB LEDs show (boards with RGB_LED; see docs/firmware.md#rgb-leds):
-// LED 1 = driver state, LED 2 = battery. Colours are worked out every
-// RGB_LED_UPDATE_MS and only sent when they change.
+// all LEDs show the same: the driver state, or a battery problem first.
+// Colours are worked out every RGB_LED_UPDATE_MS and only sent when they change.
 namespace RgbStatus {
 
 // Call once per loop(). Does nothing between updates, or on boards without RGB LEDs.

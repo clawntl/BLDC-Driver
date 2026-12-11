@@ -218,6 +218,8 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 
 ### Status LED
 
+On boards with [RGB LEDs](#rgb-leds) this LED stays off.
+
 | Pattern | Meaning |
 |---|---|
 | Fast blink (5 Hz) | Unconfigured: set a node ID and save |
@@ -227,26 +229,20 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 
 ### RGB LEDs
 
-Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the board header) show the driver on LED 1 (D5) and the battery on LED 2 (D3):
+Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the board header) show the state on all of them, and the plain status LED stays off. The first row that applies wins:
 
-| LED 1: driver | Meaning |
+| Colour | Meaning |
 |---|---|
-| Blue, fast blink | Unconfigured: set a node ID and save |
-| Green, breathing | Idle, waiting for `CMD_START_FOC` |
+| Red | The DRV8316 reports a fault |
+| Red, fast blink | Battery CRITICAL |
+| Amber, slow blink | Battery LOW: FOC won't start |
+| Magenta, slow blink | Battery MISMATCH: above full charge, check the cell count and type |
+| Magenta, breathing | Anti-cogging calibration running |
 | Green | FOC running, current commands arriving |
 | Amber | FOC running, but no current command for `COMMAND_TIMEOUT_MS` (0 A applied) |
+| Green, breathing | Idle, waiting for `CMD_START_FOC` |
 | Red, double blink | FOC start failed (send `CMD_START_FOC` to retry) |
-| Red | The DRV8316 reports a fault |
-| Magenta, breathing | Anti-cogging calibration running |
-
-| LED 2: battery | Meaning |
-|---|---|
-| Off | Battery not set (`set cells off`) |
-| Dim white | No battery: the board runs from USB |
-| Green | OK |
-| Amber | LOW: FOC won't start |
-| Red, fast blink | CRITICAL |
-| Magenta, slow blink | MISMATCH: above full charge, check the cell count and type |
+| Blue, fast blink | Unconfigured: set a node ID and save |
 
 The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms) and only sent when they change. On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs refreshing every 20 ms as without them (1,969 vs 1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
 
