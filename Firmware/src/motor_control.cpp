@@ -12,6 +12,7 @@
 #include "hw/current_sense.h"
 #include "hw/drv8316_setup.h"
 #include "hw/supply.h"
+#include "battery.h"
 #include "can_protocol.h"
 #include "can_bus.h"
 #include "motor_config.h"
@@ -313,7 +314,19 @@ static void runStartRequest() {
         return;
     }
 
-    const bool ok = startFOC();
+    // Don't start on an empty battery: a balancing robot would then have to
+    // stop again almost at once. A running motor is never stopped for the
+    // battery (see battery.h), only this start is refused.
+    bool ok;
+    if (!Battery::startAllowed()) {
+        Serial.print("Not starting FOC: battery ");
+        Battery::printSummary(Serial);
+        Serial.println();
+        sendError(ERR_BATTERY_LOW);
+        ok = false;
+    } else {
+        ok = startFOC();
+    }
 
     // Anything the host sent while initFOC() was blocking is stale.
     discardPendingCAN();
@@ -444,6 +457,7 @@ uint8_t statusFlags() {
     if (calibration_used)                 flags |= STATUS_FLAG_CALIBRATION_USED;
     if (direction_sign < 0)               flags |= STATUS_FLAG_INVERTED;
     if (drv_fault)                        flags |= STATUS_FLAG_DRIVER_FAULT;
+    flags |= Battery::statusFlags();
     return flags;
 }
 

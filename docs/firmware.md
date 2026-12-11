@@ -77,13 +77,16 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | Command | Description |
 |---|---|
 | `help`, `?` | List commands |
-| `config`, `status` | Show the firmware, board and serial number, active and pending settings, driver state, CAN IDs, supply voltage, commanded current |
+| `config`, `status` | Show the firmware, board and serial number, active and pending settings, driver state, CAN IDs, supply voltage, battery, commanded current |
 | `set node 1-15` | Set the board's CAN node ID (sets its CAN IDs) |
 | `set side left\|right` | Shorthand for node 1 / node 2 |
 | `set invert on\|off` | Flip the sign of commanded current and reported velocity |
 | `set curp <V/A>` | Current loop P (default 3). Applies at once |
 | `set curi <V/(A·s)>` | Current loop I (default 300). Applies at once |
 | `set curtf <ms>` | Current filter time constant, in ms (default 0.53). Applies at once |
+| `set cells 2-5\|off` | Battery cells in series; `off` = not set, no battery checks (the default). Applies at once |
+| `set battery lipo\|lihv\|liion` | Battery type (default `lipo`). Applies at once |
+| `battery` | Battery state and the pack voltage of each threshold |
 | `cur` | Show the current loop in use and the FOC loop rate |
 | `cur defaults` | Current loop back to the defaults (applies at once) |
 | `cal store` | Keep this boot's FOC alignment (FOC must already be running) |
@@ -100,7 +103,7 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `reboot` | Reset the MCU |
 | `dfu` | Reboot into the USB DFU bootloader |
 
-`set` and `cal` only change the **pending** settings. Nothing takes effect until `save`, except the current loop (`set curp/curi/curtf`, `cur defaults`), which also applies at once so it can be tuned on a running motor; `save` keeps it and `revert` goes back to the saved values. The same parameters can be set over CAN (`PARAM_CURRENT_*`, see the [CAN protocol](can-protocol.md)).
+`set` and `cal` only change the **pending** settings. Nothing takes effect until `save`, with three exceptions that also apply at once: the current loop (`set curp/curi/curtf`, `cur defaults`), so it can be tuned on a running motor; anti-cogging on/off; and the battery (`set cells`, `set battery`). `save` keeps them, and `revert` goes back to the saved values. The same parameters can be set over CAN (`PARAM_CURRENT_*`, `PARAM_COG_COMP`, `PARAM_BATTERY_*`; see the [CAN protocol](can-protocol.md)).
 
 ### Current loop
 
@@ -153,11 +156,52 @@ During a calibration the current loop's I is raised to at least 3000 V/(A·s) an
 
 **How the numbers were chosen.** The defaults (kp 20 A/rad, kd 0.08 A/(rad/s), 0.25 rad/s) come from a simulation of a GM3506 wheel (inertia 1.4×10⁻⁵ kg·m², Kt 0.054 N·m/A, 1.5 mN·m friction) with a 2 ms current loop and the AS5048A's 14-bit resolution; the firmware's calibration code was run against the same model. With cogging of 3 mN·m amplitude at 264 per turn the compensation cut the cogging current from 42 to 3.8 mA rms (2.6 after a refine) and the speed ripple of a PI speed loop at 1 rad/s from 66 % to 10 %; with the shape measured on e4a7d0, from 36 to 0.3 mA rms and from 110 % to 2 %. (The model doesn't have the real measurement noise; the filter is what deals with that.) Much stiffer position loops oscillate; much softer ones let the rotor snap from step to step instead of following.
 
+### Battery (firmware 1.8)
+
+Tell the board which battery feeds it, and it reports when the battery runs low:
+
+```text
+set cells 3        # cells in series, 2-5 (off = not set)
+set battery lipo   # lipo, lihv or liion
+battery            # check: the state and the thresholds as pack voltages
+save
+```
+
+The board compares the supply voltage with the battery's per-cell thresholds times the cell count:
+
+| Type | Absolute minimum | Safe cutoff | Storage | Full charge |
+|---|---|---|---|---|
+| `lipo` (default) | 3.0 V | 3.3 V | 3.8 V | 4.2 V |
+| `lihv` | 3.0 V | 3.3 V | 3.85 V | 4.35 V |
+| `liion` | 2.5 V | 3.0 V | 3.7 V | 4.2 V |
+
+| State | When | What happens |
+|---|---|---|
+| not set | `set cells off` (the default) | No checks |
+| no battery | Below 1.5 V per cell, e.g. the board runs from USB | No flags; FOC may start |
+| OK | Between the cutoff and full charge | — |
+| LOW | Below the safe cutoff | `BATTERY_LOW` flag in the heartbeat. **FOC won't start** (`ERR_BATTERY_LOW`) |
+| CRITICAL | Below the absolute minimum | `BATTERY_LOW` and `BATTERY_CRITICAL` flags. FOC won't start |
+| MISMATCH | More than 3 % above full charge | `BATTERY_MISMATCH` flag: the cell count or type is probably set wrong (e.g. a 4S pack on a board set to 3S) |
+
+- **Report only.** The board **never stops a running motor** for the battery: cutting a balancing robot's motors makes it fall over. The host (the robot's controller) sees the flags and decides how to stop safely.
+- **Messages.** Each state change is also printed on USB serial, for example `Battery: 3S LiPo, 9.84 V (3.28 V/cell), LOW (below the safe cutoff; FOC won't start)`.
+- **Filtering.** The voltage is filtered over 2 s (`BATTERY_FILTER_S`), so the short sag when the motors accelerate doesn't count. A flag only clears once the voltage is 0.05 V per cell back past its threshold (`BATTERY_HYSTERESIS_V_PER_CELL`), so a voltage sitting on a threshold doesn't make it flicker.
+- **Voltage under load.** The voltage sags under load and recovers at rest, so a pack near its cutoff can read LOW while driving and OK again when stopped. The thresholds are meant for the resting voltage.
+- **Updating from 1.7.** A board updated from 1.7 keeps its settings, with the battery not set.
+
+**Bench test.** With a lab supply instead of the battery, set the board to `cells 3` and `battery lipo`. Turn the supply down slowly while watching `battery` or the heartbeat flags:
+- LOW below 9.9 V, CRITICAL below 9.0 V;
+- back to LOW above 9.15 V and to OK above 10.05 V (the hysteresis);
+- MISMATCH above 12.98 V.
+
+Each change takes a couple of seconds to show, because of the 2 s filter. `start` while LOW is refused.
+
 ## Runtime behaviour
 
 1. **Boot.** The firmware waits up to 0.5 s for a serial terminal, loads settings, starts CAN (if the board is configured), measures VIN and configures the DRV8316. The motor is **not** energised yet.
 2. **Idle.** The board waits for `CMD_START_FOC` over CAN (or `start` on the console) and sends a status heartbeat every 100 ms, which includes the live supply voltage.
-3. **Start.** The board writes the DRV8316 registers again, in case the board booted on USB power before the motor supply was connected. It then runs `motor.init()`, current-sense initialisation and `initFOC()`. With a stored alignment this takes about 0.3 s: the sensor alignment is skipped, and on the DRV8316 board so is SimpleFOC's current-sense check (`driverAlign()`, which pulses phases A and B for ~2.2 s and twitches the wheel). The phase-to-ADC wiring is fixed on the PCB, so instead the zero-current offsets are checked against `CURRENT_SENSE_OFFSET_MIN_V`/`_MAX_V`. Without a stored alignment both checks run, which takes a few seconds and turns the wheel. The serial console prints how long each part of the start took. CAN frames received during the start are discarded. The result is reported as a `CMD_START_FOC` reply, and a `CMD_ERROR` frame is sent on failure. A failed start can be retried.
+3. **Start.** The board writes the DRV8316 registers again, in case the board booted on USB power before the motor supply was connected. It then runs `motor.init()`, current-sense initialisation and `initFOC()`. With a stored alignment this takes about 0.3 s: the sensor alignment is skipped, and on the DRV8316 board so is SimpleFOC's current-sense check (`driverAlign()`, which pulses phases A and B for ~2.2 s and twitches the wheel). The phase-to-ADC wiring is fixed on the PCB, so instead the zero-current offsets are checked against `CURRENT_SENSE_OFFSET_MIN_V`/`_MAX_V`. Without a stored alignment both checks run, which takes a few seconds and turns the wheel. The serial console prints how long each part of the start took. CAN frames received during the start are discarded. The result is reported as a `CMD_START_FOC` reply, and a `CMD_ERROR` frame is sent on failure. A failed start can be retried. With a battery set, the start is refused while the battery is LOW (see [Battery](#battery-firmware-18)).
 4. **Running.** The board runs FOC current (torque) control. Target current comes from the board's current frame and is clamped to ±`MOTOR_CURRENT_LIMIT`. Shaft velocity is sent every 10 ms.
 
 ### Safety features
@@ -169,6 +213,7 @@ During a calibration the current loop's I is raised to at least 3000 V/(A·s) an
 | DRV8316 fault polling | Status is read every 500 ms. A new fault is printed, reported over CAN (`ERR_DRIVER_FAULT`) and cleared |
 | CAN bus-off recovery | The firmware detects bus-off and rejoins the bus automatically |
 | Input validation | NaN or Inf current commands are ignored (NaN = "no command for this node"), and short current frames are rejected |
+| Battery | With a battery set: heartbeat flags when it's low, critical or doesn't match the setting; no FOC start on a low battery. A running motor is not stopped (see [Battery](#battery-firmware-18)) |
 
 ### Status LED
 
@@ -191,6 +236,10 @@ During a calibration the current loop's I is raised to at least 3000 V/(A·s) an
 | `MOTOR_VOLTAGE_SENSOR_ALIGN` | 3.0 V | Voltage used during sensor alignment |
 | `MOTOR_VOLTAGE_POWER_SUPPLY` | 12.0 V | Fallback when the VIN measurement is out of range |
 | `SUPPLY_VOLTAGE_MIN` / `_MAX` | 6 / 30 V | Sanity window for the measured VIN |
+| `BATTERY_FILTER_S` / `BATTERY_SAMPLE_INTERVAL_MS` | 2 s / 50 ms | Filter on the supply voltage for the battery checks |
+| `BATTERY_HYSTERESIS_V_PER_CELL` | 0.05 V | How far past a threshold the voltage must come back before a battery flag clears |
+| `BATTERY_MISMATCH_MARGIN` | 3 % | Above full charge by more than this = `BATTERY_MISMATCH` |
+| `BATTERY_ABSENT_V_PER_CELL` | 1.5 V | Below this per cell = no battery connected |
 | `SHAFT_VELOCITY_TELEMETRY_INTERVAL_US` | 10 000 | Velocity telemetry period |
 | `COMMAND_TIMEOUT_MS` | 100 | Current command timeout |
 | `CAN_STATUS_INTERVAL_MS` | 100 | Heartbeat period |
@@ -301,6 +350,7 @@ The host tools need no changes: they show the model name and use the capability 
 | `src/can_bus.*` | FDCAN setup and filters, frame encoding and decoding, heartbeat, bus-off recovery |
 | `src/board_settings.*` | Per-board settings in flash (EEPROM emulation, CRC-32 and version checked) |
 | `src/cogging.*` | Anti-cogging: calibration, the table (stored after the settings) and the compensation |
+| `src/battery.*` | Battery thresholds per type, the battery state and flags (the threshold logic is checked by `static_assert`s at build time) |
 | `src/serial_console.*` | Non-blocking USB serial command console |
 | `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
 | `src/parts/` | One file per part, compiled in when the board header selects it |
@@ -316,7 +366,7 @@ Settings live in the **last 2 KB flash page** (0x0801F800), so the firmware imag
 
 `board_upload.maximum_size = 129024` (in each board's `board.ini`) makes a build that would overlap the settings page fail at build time.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page:
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes, ~27 KB left):
 
 | | Saves (approx.) |
 |---|---|

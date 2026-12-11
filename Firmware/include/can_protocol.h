@@ -31,13 +31,15 @@
 //     loop rate (PARAM_FOC_LOOP_HZ);
 // 6 = the measured motor current (q and d axis) in CMD_SHAFT_VELOCITY;
 // 7 = anti-cogging (CMD_COGGING, PARAM_COG_COMP) and the MCU serial number
-//     (CMD_GET_BOARD_INFO pages 6-7).
-#define CAN_PROTOCOL_VERSION 7
+//     (CMD_GET_BOARD_INFO pages 6-7);
+// 8 = battery type and cell count (PARAM_BATTERY_*), the STATUS_FLAG_BATTERY_*
+//     heartbeat flags and ERR_BATTERY_LOW.
+#define CAN_PROTOCOL_VERSION 8
 
 // Firmware version, reported by CMD_GET_INFO and the serial `config` command.
 #define FIRMWARE_VERSION_MAJOR 1
-#define FIRMWARE_VERSION_MINOR 7
-#define FIRMWARE_VERSION_PATCH 2
+#define FIRMWARE_VERSION_MINOR 8
+#define FIRMWARE_VERSION_PATCH 0
 
 // Scale of the d current in CMD_SHAFT_VELOCITY: 16 mA per count, +-2.03 A.
 #define D_CURRENT_LSB_MA 16
@@ -171,8 +173,25 @@ enum ConfigParam : uint8_t {
     PARAM_CURRENT_I  = 0x21, // current loop I, V/(A s), 0-100000 (default 300)
     PARAM_CURRENT_TF = 0x22, // current measurement filter time constant, s, 0-0.01 (default 0.00053)
     PARAM_COG_COMP   = 0x23, // anti-cogging compensation: 0 off (default), 1 on, 2 slots only (protocol 7)
+    // Battery (protocol 8): apply at once and are kept by CMD_SAVE, like tuning.
+    PARAM_BATTERY_CELLS = 0x24, // cells in series: 0 = not set (no battery checks), BATTERY_CELLS_MIN..MAX
+    PARAM_BATTERY_TYPE  = 0x25, // BatteryType
     // Read-only (CMD_GET_PARAM; CMD_SET_PARAM answers CONFIG_ERR_UNKNOWN).
     PARAM_FOC_LOOP_HZ = 0x30, // FOC loop rate while running, Hz (0 = not running)
+};
+
+// PARAM_BATTERY_CELLS range (0 = not set is also accepted). Both boards
+// take 5-35 V; the DRV8316 needs at least 4.5 V, so 1S is not possible.
+#define BATTERY_CELLS_MIN 2
+#define BATTERY_CELLS_MAX 5
+
+// PARAM_BATTERY_TYPE values. Per-cell voltages (absolute minimum / safe
+// cutoff / storage / full) are in src/battery.cpp and docs/firmware.md.
+enum BatteryType : uint8_t {
+    BATTERY_LIPO  = 0, // 3.0 / 3.3 / 3.8  / 4.2 V (default)
+    BATTERY_LIHV  = 1, // 3.0 / 3.3 / 3.85 / 4.35 V
+    BATTERY_LIION = 2, // 2.5 / 3.0 / 3.7  / 4.2 V
+    BATTERY_TYPE_COUNT
 };
 
 enum CalibrationOp : uint8_t {
@@ -260,6 +279,14 @@ enum StatusFlag : uint8_t {
     STATUS_FLAG_CALIBRATION_USED = 1 << 1, // stored alignment used, initFOC alignment skipped
     STATUS_FLAG_INVERTED         = 1 << 2, // direction invert setting is on
     STATUS_FLAG_DRIVER_FAULT     = 1 << 3, // DRV8316 reported a fault at the last poll
+    // Battery (protocol 8; never set while the battery is not set or not
+    // connected). From the supply voltage filtered over BATTERY_FILTER_S.
+    // The board only reports these: it keeps driving the motor, so the host
+    // decides how to stop (a balancing robot would fall over). CMD_START_FOC
+    // is refused while LOW is set.
+    STATUS_FLAG_BATTERY_LOW      = 1 << 4, // below the safe cutoff (also set while CRITICAL)
+    STATUS_FLAG_BATTERY_CRITICAL = 1 << 5, // below the absolute minimum: stop now
+    STATUS_FLAG_BATTERY_MISMATCH = 1 << 6, // above full charge: cell count or type set wrong?
 };
 
 enum CAN_ERROR : uint8_t {
@@ -267,4 +294,5 @@ enum CAN_ERROR : uint8_t {
     ERR_CURRENT_SENSE     = 2, // current sense init failed
     ERR_FOC_INIT          = 3, // initFOC() failed (sensor/current-sense alignment)
     ERR_DRIVER_FAULT      = 4, // DRV8316 fault flag set
+    ERR_BATTERY_LOW       = 5, // CMD_START_FOC refused: battery below the safe cutoff (protocol 8)
 };

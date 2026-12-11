@@ -14,6 +14,7 @@
 #include "hw/board_info.h"
 #include "dfu.h"
 #include "cogging.h"
+#include "battery.h"
 
 #include <IWatchdog.h>
 #include <cmath>
@@ -302,6 +303,24 @@ static void handleSetParam(const CANFDMessage &rxMsg) {
             replySetParam(param, CONFIG_OK, p.cogComp);
             return;
         }
+        // Battery: pending (kept by CMD_SAVE) and applied at once.
+        case PARAM_BATTERY_CELLS:
+        case PARAM_BATTERY_TYPE: {
+            const bool cells = param == PARAM_BATTERY_CELLS;
+            uint8_t &field = cells ? p.batteryCells : p.batteryType;
+            const long x = lroundf(v);
+            if (cells ? !Battery::validCells((int)x) : !Battery::validType((int)x)) {
+                replySetParam(param, CONFIG_ERR_BAD_VALUE, field);
+                return;
+            }
+            field = (uint8_t)x;
+            Battery::update(); // the state with the new setting, for the line below
+            Serial.print("CAN: battery ");
+            Battery::printSummary(Serial);
+            Serial.println(" (applied, unsaved)");
+            replySetParam(param, CONFIG_OK, field);
+            return;
+        }
         default:
             replySetParam(param, CONFIG_ERR_UNKNOWN, 0);
             return;
@@ -322,6 +341,8 @@ static void handleGetParam(const CANFDMessage &rxMsg) {
         case PARAM_CURRENT_TF:           v = currentLoopTf(); break;
         case PARAM_FOC_LOOP_HZ:          v = focLoopHz(); break;
         case PARAM_COG_COMP:             v = p.cogComp; break;
+        case PARAM_BATTERY_CELLS:        v = p.batteryCells; break;
+        case PARAM_BATTERY_TYPE:         v = p.batteryType; break;
         default:                         status = CONFIG_ERR_UNKNOWN; break;
     }
     uint8_t frame[7] = { CMD_GET_PARAM, param, status };

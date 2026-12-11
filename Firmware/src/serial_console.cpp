@@ -16,6 +16,7 @@
 #include "dfu.h"
 #include "motor_control.h"
 #include "cogging.h"
+#include "battery.h"
 #include "parse_float.h"
 
 static bool settingsEqual(const BoardSettings &a, const BoardSettings &b) {
@@ -25,7 +26,8 @@ static bool settingsEqual(const BoardSettings &a, const BoardSettings &b) {
         && (!a.calibrationValid
             || (a.sensorDirection == b.sensorDirection && a.zeroElectricAngle == b.zeroElectricAngle))
         && a.currentP == b.currentP && a.currentI == b.currentI && a.currentTf == b.currentTf
-        && a.cogComp == b.cogComp;
+        && a.cogComp == b.cogComp
+        && a.batteryCells == b.batteryCells && a.batteryType == b.batteryType;
 }
 
 static void printSettings(const char *label, const BoardSettings &s) {
@@ -51,6 +53,14 @@ static void printSettings(const char *label, const BoardSettings &s) {
     Serial.print(s.currentTf * 1000.0f, 3);
     Serial.print(" ms, anti-cogging ");
     Serial.println(s.cogComp == 2 ? "slots only" : s.cogComp ? "on" : "off");
+    Serial.print("         battery ");
+    if (s.batteryCells) {
+        Serial.print(s.batteryCells);
+        Serial.print("S ");
+        Serial.println(Battery::chemistry(s.batteryType).name);
+    } else {
+        Serial.println("not set");
+    }
 }
 
 static void printCurrentLoop() {
@@ -150,6 +160,9 @@ void printConfig() {
     Serial.print(" V used for PWM scaling (");
     Serial.print(supplySensorName());
     Serial.println(")");
+    Serial.print("Battery: ");
+    Battery::printSummary(Serial);
+    Serial.println();
     Serial.print("Motor voltage: phases 0-");
     Serial.print(phaseVoltageLimit(), 2);
     Serial.print(" V, up to ");
@@ -193,6 +206,9 @@ static void printHelp() {
     Serial.println("  set curi <V/(A s)>      current loop I (default 300)");
     Serial.println("  set curtf <ms>          current filter time constant (default 0.53 ms)");
     Serial.println("                          (the current loop applies at once; `save` keeps it)");
+    Serial.println("  set cells 2-5|off       battery cells in series (off = no battery checks)");
+    Serial.println("  set battery lipo|lihv|liion  battery type (cells and type apply at once; `save` keeps them)");
+    Serial.println("  battery                 battery state and its thresholds");
     Serial.println("  cur                     show the current loop in use and the FOC loop rate");
     Serial.println("  cur defaults            current loop back to the defaults (applies at once)");
     Serial.println("  cal store               keep this boot's FOC alignment (FOC must be running)");
@@ -205,7 +221,7 @@ static void printHelp() {
     Serial.println("  start                   start FOC (bench use; normally sent over CAN)");
     Serial.println("  reboot                  reset the board");
     Serial.println("  dfu                     reboot into the USB DFU bootloader");
-    Serial.println("Changes are pending until `save` (the current loop and anti-cogging on/off also apply at once).");
+    Serial.println("Changes are pending until `save` (the current loop, anti-cogging on/off and the battery also apply at once).");
 }
 
 static bool parseOnOff(const char *arg, bool &out) {
@@ -228,7 +244,7 @@ static void cmdSet(char *args) {
     char *key = nextToken(args, " ");
     char *val = nextToken(nullptr, " ");
     if (!key || !val) {
-        Serial.println("usage: set node 1-15  |  set side left|right  |  set invert on|off  |  set curp|curi|curtf <value>");
+        Serial.println("usage: set node 1-15 | side left|right | invert on|off | curp|curi|curtf <value> | cells 2-5|off | battery lipo|lihv|liion");
         return;
     }
     BoardSettings &p = pendingSettings();
@@ -250,6 +266,23 @@ static void cmdSet(char *args) {
         }
         applyCurrentLoopSettings(p);
         printCurrentLoop();
+        Serial.println("Applied now; type `save` to keep it (or `revert`).");
+        return;
+    }
+    // Battery: applied at once as well as pending.
+    if (!strcasecmp(key, "cells") || !strcasecmp(key, "battery")) {
+        if (!strcasecmp(key, "cells")) {
+            const int n = !strcasecmp(val, "off") ? 0 : atoi(val);
+            if (n == 0 && strcasecmp(val, "off") && strcmp(val, "0")) { Serial.println("cells must be 2-5 or off"); return; }
+            if (!Battery::validCells(n)) { Serial.println("cells must be 2-5 or off"); return; }
+            p.batteryCells = (uint8_t)n;
+        } else {
+            uint8_t t;
+            if (!Battery::typeFromKey(val, t)) { Serial.println("battery must be lipo, lihv or liion"); return; }
+            p.batteryType = t;
+        }
+        Battery::update(); // so the state below already uses the new setting
+        Battery::printStatus(Serial);
         Serial.println("Applied now; type `save` to keep it (or `revert`).");
         return;
     }
@@ -356,6 +389,7 @@ static void handleLine(char *line) {
     else if (!strcasecmp(line, "set"))    cmdSet(args);
     else if (!strcasecmp(line, "cal"))    cmdCal(args);
     else if (!strcasecmp(line, "cog"))    cmdCog(args);
+    else if (!strcasecmp(line, "battery")) Battery::printStatus(Serial);
     else if (!strcasecmp(line, "save"))   cmdSave();
     else if (!strcasecmp(line, "revert")) {
         pendingSettings() = activeSettings();
