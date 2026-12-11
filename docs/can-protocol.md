@@ -118,7 +118,7 @@ Saved parameters and `CMD_CALIBRATION` change the **pending** settings, exactly 
 
 Payload: `[0x10]` (any extra bytes are ignored).
 
-This frame starts the motor: initialisation plus sensor alignment. It blocks for about 0.3 s with a stored alignment (the alignment and current-sense checks are skipped) and a few seconds without. The driver replies with a `CMD_START_FOC` frame. Sending the command again while FOC is already running simply replies "ok" again.
+This frame starts the motor: initialisation plus sensor alignment. It blocks for about 0.3 s with a stored alignment on the BLDC-Driver v0.2 (the alignment and current-sense checks are skipped), about 3 s on the MiniFOC Mk2 (its inline current sense still runs SimpleFOC's 2.2 s check), and up to ~7 s without a stored alignment. The driver replies with a `CMD_START_FOC` frame. Sending the command again while FOC is already running simply replies "ok" again.
 
 #### Anti-cogging (`CMD_COGGING`, protocol 7)
 

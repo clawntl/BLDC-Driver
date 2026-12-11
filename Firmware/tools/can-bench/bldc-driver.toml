@@ -391,7 +391,7 @@ data = "10"
 reply_id = "0x100 + n"
 reply = "10"
 timeout_ms = 10000
-help = "Motor init + alignment (about 0.3 s with a stored alignment, up to ~7 s without; the wheel may move). Reply ok = 1 / failed = 0. Refused (error BATTERY_LOW) while the battery is low."
+help = "Motor init + alignment (with a stored alignment ~0.3 s on a v0.2, ~3 s on a MiniFOC Mk2; up to ~7 s without; the wheel may move). Reply ok = 1 / failed = 0. Refused (error BATTERY_LOW) while the battery is low."
 
 [[command]]
 name = "Get info"
