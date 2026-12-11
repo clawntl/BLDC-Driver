@@ -1,0 +1,1063 @@
+# CAN Bench device profile for BLDC-Driver boards (github.com/clawntl/BLDC-Driver),
+# CAN protocol 8 / firmware 1.8 (Firmware/include/can_protocol.h, docs/can-protocol.md).
+# Boards with older firmware (protocol 3+) work too: fields they don't send are skipped,
+# and commands they don't know are answered with a NACK (shown in red in the log).
+#
+# Open it in CAN Bench (github.com/clawntl/can-bench) on the Device page. It replaces the
+# archived Python tools (Firmware/tools/archive/can_test): two motor cards (node chosen per
+# card), Start FOC / Send / current slider with presets, Auto test and Bus-off test, Info,
+# a Settings window (node, invert, alignment, current loop, anti-cogging, battery),
+# "Start FOC both", linked sliders, STOP (Esc), plots and an event log.
+#
+# SAFETY: the motors WILL spin. Clamp them or lift the wheels.
+
+name = "BLDC-Driver (protocol 8)"
+
+[bus]
+bitrate = 1000000            # classic CAN 2.0B, no FD
+sample_point = 87.5
+
+[nodes]
+range = [1, 15]
+label = "Node"
+heartbeat = "telemetry.status"      # sent every 100 ms, also while FOC is not running
+timeout_ms = 500
+columns = ["status.state", "status.flags", "status.battery", "status.supply", "status.input_current", "velocity.velocity"]
+
+# =============================================================== board -> host
+[[message]]
+name = "telemetry"
+id = "0x100 + n"
+mux = { byte = 0 }
+
+  # every 10 ms while FOC runs; the measured currents since protocol 6 (older: 5 bytes)
+  [[message.variant]]
+  mux = 0x02
+  name = "velocity"
+  signals = [
+    { name = "velocity", byte = 1, type = "f32be", unit = "rad/s", decimals = 2 },
+    { name = "current_q", byte = 5, type = "i16be", scale = 0.001, unit = "A", decimals = 3 },
+    { name = "current_d", byte = 7, type = "i8", scale = 0.016, unit = "A", decimals = 3 },
+  ]
+
+  # heartbeat, every 100 ms. Battery flags since protocol 8: the board only reports them
+  # (it keeps driving the motor) and refuses Start FOC while LOW is set.
+  [[message.variant]]
+  mux = 0x03
+  name = "status"
+  signals = [
+    { name = "state", byte = 1, type = "u8", enum = { 0 = "UNCONFIGURED", 1 = "IDLE", 2 = "RUNNING", 3 = "FAULT" }, alarm = ["FAULT"], log_changes = true },
+    { name = "flags", byte = 2, type = "u8", bit = 0, bits = 4, flags = { 0 = "CMD_TIMEOUT", 1 = "CAL_USED", 2 = "INVERTED", 3 = "DRV_FAULT" }, alarm = ["DRV_FAULT"], log_changes = true },
+    # STATUS_FLAG_BATTERY_* (bits 4-6 of the same byte), protocol 8
+    { name = "battery", byte = 2, type = "u8", bit = 4, bits = 3, flags = { 0 = "LOW", 1 = "CRITICAL", 2 = "MISMATCH" }, alarm = ["LOW", "CRITICAL", "MISMATCH"], log_changes = true },
+    { name = "supply", byte = 3, type = "u16be", scale = 0.001, unit = "V", invalid = 0, decimals = 2 },
+    # only boards with CAP_MEASURES_INPUT_CURRENT send these bytes
+    { name = "input_current", byte = 5, type = "i16be", scale = 0.001, unit = "A", invalid = 0x8000, decimals = 2 },
+  ]
+
+  [[message.variant]]
+  mux = 0x10
+  name = "start_foc"
+  signals = [{ name = "ok", byte = 1, type = "f32be", decimals = 0 }]   # 1 = ok, 0 = failed
+
+  [[message.variant]]
+  mux = 0x20
+  name = "info"
+  signals = [
+    { name = "protocol", byte = 1, type = "u8" },
+    { name = "fw_major", byte = 2, type = "u8" },
+    { name = "fw_minor", byte = 3, type = "u8" },
+    { name = "fw_patch", byte = 4, type = "u8" },
+    { name = "image_size", byte = 5, type = "u8", unit = "KB" },
+  ]
+
+  # GET_CONFIG replies: byte 1 says which settings (0 = active, 1 = pending)
+  [[message.variant]]
+  mux = 0x21
+  when = { byte = 1, value = 0 }
+  name = "config_active"
+  signals = [
+    { name = "node_id", byte = 2, type = "u8" },
+    { name = "flags", byte = 3, type = "u8", flags = { 0 = "INVERT", 1 = "CALIBRATION", 2 = "SENSOR_CCW", 3 = "UNSAVED" } },
+    { name = "zero_angle", byte = 4, type = "f32be", unit = "rad" },
+  ]
+
+  [[message.variant]]
+  mux = 0x21
+  when = { byte = 1, value = 1 }
+  name = "config_pending"
+  signals = [
+    { name = "node_id", byte = 2, type = "u8" },
+    { name = "flags", byte = 3, type = "u8", flags = { 0 = "INVERT", 1 = "CALIBRATION", 2 = "SENSOR_CCW", 3 = "UNSAVED" } },
+    { name = "zero_angle", byte = 4, type = "f32be", unit = "rad" },
+  ]
+
+  [[message.variant]]
+  mux = 0x22
+  name = "set_param"
+  signals = [
+    { name = "param", byte = 1, type = "u8", enum = { 1 = "NODE_ID", 2 = "INVERT", 0x10 = "VELOCITY_INTERVAL_MS", 0x20 = "CURRENT_P", 0x21 = "CURRENT_I", 0x22 = "CURRENT_TF", 0x23 = "COG_COMP", 0x24 = "BATTERY_CELLS", 0x25 = "BATTERY_TYPE", 0x30 = "FOC_LOOP_HZ" } },
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN", 2 = "ERR_BAD_VALUE", 3 = "ERR_NOT_ALIGNED", 4 = "ERR_FLASH", 5 = "ERR_NOT_RUNNING" } },
+    { name = "value", byte = 3, type = "f32be", decimals = 5 },
+  ]
+
+  [[message.variant]]
+  mux = 0x23
+  name = "calibration"
+  signals = [
+    { name = "op", byte = 1, type = "u8", enum = { 1 = "STORE", 2 = "CLEAR" } },
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN", 2 = "ERR_BAD_VALUE", 3 = "ERR_NOT_ALIGNED", 4 = "ERR_FLASH", 5 = "ERR_NOT_RUNNING" } },
+  ]
+
+  [[message.variant]]
+  mux = 0x24
+  name = "save"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN", 2 = "ERR_BAD_VALUE", 3 = "ERR_NOT_ALIGNED", 4 = "ERR_FLASH", 5 = "ERR_NOT_RUNNING" } }]
+
+  [[message.variant]]
+  mux = 0x25
+  name = "revert"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK" } }]
+
+  [[message.variant]]
+  mux = 0x26
+  name = "reboot"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK" } }]
+
+  # GET_BOARD_INFO: page 0 = capabilities, pages 1-5 = model name (6 characters each),
+  # pages 6-7 = the MCU's 96-bit unique ID, i.e. the board's serial number (protocol 7)
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 0 }
+  name = "board_info"
+  signals = [
+    { name = "caps", byte = 2, type = "u32be", flags = { 0 = "SUPPLY_V", 1 = "INPUT_I" } },
+    { name = "hw_rev", byte = 6, type = "u8" },
+  ]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 1 }
+  name = "model_1"
+  signals = [{ name = "chars", byte = 2, type = "ascii", len = 6 }]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 2 }
+  name = "model_2"
+  signals = [{ name = "chars", byte = 2, type = "ascii", len = 6 }]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 3 }
+  name = "model_3"
+  signals = [{ name = "chars", byte = 2, type = "ascii", len = 6 }]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 4 }
+  name = "model_4"
+  signals = [{ name = "chars", byte = 2, type = "ascii", len = 6 }]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 5 }
+  name = "model_5"
+  signals = [{ name = "chars", byte = 2, type = "ascii", len = 6 }]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 6 }
+  name = "serial_1"
+  signals = [
+    { name = "a", byte = 2, type = "u24be" },
+    { name = "b", byte = 5, type = "u24be" },
+  ]
+  [[message.variant]]
+  mux = 0x27
+  when = { byte = 1, value = 7 }
+  name = "serial_2"
+  signals = [
+    { name = "a", byte = 2, type = "u24be" },
+    { name = "b", byte = 5, type = "u24be" },
+  ]
+
+  # GET_PARAM replies (protocol 5): one variant per parameter, so each keeps its own value
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x10 }
+  name = "param_velocity_interval"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", unit = "ms", decimals = 0 },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x20 }
+  name = "param_current_p"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", unit = "V/A", decimals = 3 },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x21 }
+  name = "param_current_i"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", unit = "V/(A s)", decimals = 1 },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x22 }
+  name = "param_current_tf"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", scale = 1000, unit = "ms", decimals = 3 },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x23 }
+  name = "param_cog_comp"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", enum = { 0 = "off", 1 = "on", 2 = "slots only" } },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x24 }
+  name = "param_battery_cells"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", enum = { 0 = "not set", 2 = "2S", 3 = "3S", 4 = "4S", 5 = "5S" } },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x25 }
+  name = "param_battery_type"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", enum = { 0 = "LiPo", 1 = "LiHV", 2 = "Li-Ion" } },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  when = { byte = 1, value = 0x30 }
+  name = "param_foc_loop_hz"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", unit = "Hz", decimals = 0 },
+  ]
+  [[message.variant]]
+  mux = 0x28
+  name = "get_param"            # any other parameter
+  signals = [
+    { name = "param", byte = 1, type = "u8" },
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
+    { name = "value", byte = 3, type = "f32be", decimals = 3 },
+  ]
+
+  # CMD_COGGING replies (protocol 7). Byte 1 = the operation.
+  [[message.variant]]
+  mux = 0x29
+  when = { byte = 1, value = 5 }
+  name = "cog_result"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN", 2 = "ERR_BAD_VALUE", 5 = "ERR_NOT_RUNNING" } },
+    { name = "coverage", byte = 3, type = "u8", unit = "%" },
+    { name = "agreement", byte = 4, type = "u8", unit = "%" },
+    { name = "position_error", byte = 5, type = "u8", scale = 0.1, unit = "mrad", decimals = 1 },  # 25.5 = more
+    { name = "noise", byte = 6, type = "u8", scale = 0.5, unit = "mA", decimals = 1 },
+  ]
+  [[message.variant]]
+  mux = 0x29
+  when = { byte = 1, value = 6 }
+  name = "cog_read"
+  signals = [
+    { name = "bin", byte = 2, type = "u16be" },
+    { name = "c0", byte = 4, type = "i8" },
+    { name = "c1", byte = 5, type = "i8" },
+    { name = "c2", byte = 6, type = "i8" },
+    { name = "c3", byte = 7, type = "i8" },
+  ]
+  [[message.variant]]
+  mux = 0x29
+  when = { byte = 1, value = 7 }
+  name = "cog_info"
+  signals = [
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 2 = "NO_TABLE" } },
+    { name = "amps_per_count", byte = 3, type = "f32be", unit = "A", decimals = 5 },
+    { name = "bins", byte = 7, type = "u8", scale = 16 },
+  ]
+  [[message.variant]]
+  mux = 0x29
+  name = "cog_status"           # status, calibrate, refine, abort, clear
+  signals = [
+    { name = "op", byte = 1, type = "u8", enum = { 0 = "STATUS", 1 = "CALIBRATE", 2 = "REFINE", 3 = "ABORT", 4 = "CLEAR" } },
+    { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN", 2 = "ERR_BAD_VALUE", 5 = "ERR_NOT_RUNNING" } },
+    { name = "state", byte = 3, type = "u8", enum = { 0 = "IDLE", 1 = "SETTLING", 2 = "FORWARD", 3 = "BACKWARD", 4 = "DONE", 5 = "FAILED" }, alarm = ["FAILED"] },
+    # progress in %, or while FAILED the reason: 1 FOC stopped, 2 current command, 3 stalled,
+    # 4 aborted, 5 angles missed, 6 refine without a table
+    { name = "progress", byte = 4, type = "u8" },
+    { name = "flags", byte = 5, type = "u8", flags = { 0 = "TABLE", 1 = "ENABLED", 2 = "UNSAVED", 3 = "MISMATCH", 4 = "APPLIED", 5 = "REFINED", 6 = "SLOTS_ONLY" }, alarm = ["MISMATCH"] },
+    { name = "peak_to_peak", byte = 6, type = "u8", scale = 0.004, unit = "A", decimals = 3 },
+    { name = "friction", byte = 7, type = "u8", scale = 0.002, unit = "A", decimals = 3 },
+  ]
+
+  [[message.variant]]
+  mux = 0xFE
+  name = "nack"
+  signals = [
+    { name = "command", byte = 1, type = "u8" },
+    { name = "status", byte = 2, type = "u8", enum = { 1 = "ERR_UNKNOWN", 2 = "ERR_BAD_VALUE" } },
+  ]
+
+  [[message.variant]]
+  mux = 0xFF
+  name = "error"
+  signals = [{ name = "code", byte = 1, type = "f32be", enum = { 1 = "MOTOR_INIT", 2 = "CURRENT_SENSE", 3 = "FOC_INIT", 4 = "DRIVER_FAULT", 5 = "BATTERY_LOW" }, log_changes = true }]
+
+# input power, computed from the heartbeat
+[[derived]]
+name = "power"
+on = "status"
+expr = "supply * input_current"
+unit = "W"
+decimals = 2
+
+# =============================================================== host -> board
+# Current command: one frame carries two nodes (odd n = bytes 0-3, even n = bytes 4-7).
+# NaN = no command for that node. The board clamps to +-2 A (MOTOR_CURRENT_LIMIT) and
+# applies 0 A if no frame arrives for 100 ms (COMMAND_TIMEOUT_MS).
+[[message]]
+name = "current_cmd"
+id = "0x010 + (n - 1) / 2"
+length = 8
+signals = [
+  { name = "current", byte = "((n - 1) % 2) * 4", type = "f32be", unit = "A", min = -2.0, max = 2.0, default = nan, stop = 0.0, decimals = 2 },
+]
+
+[[message]]
+name = "command"
+id = "0x020 + n"
+mux = { byte = 0 }
+  [[message.variant]]
+  mux = 0x10
+  name = "cmd_start_foc"
+  [[message.variant]]
+  mux = 0x20
+  name = "cmd_get_info"
+  [[message.variant]]
+  mux = 0x21
+  name = "cmd_get_config"
+  signals = [{ name = "which", byte = 1, type = "u8", enum = { 0 = "active", 1 = "pending" } }]
+  [[message.variant]]
+  mux = 0x22
+  name = "cmd_set_param"
+  signals = [
+    { name = "param", byte = 1, type = "u8", enum = { 1 = "NODE_ID", 2 = "INVERT", 0x10 = "VELOCITY_INTERVAL_MS", 0x20 = "CURRENT_P", 0x21 = "CURRENT_I", 0x22 = "CURRENT_TF", 0x23 = "COG_COMP", 0x24 = "BATTERY_CELLS", 0x25 = "BATTERY_TYPE" } },
+    { name = "value", byte = 2, type = "f32be", decimals = 5 },
+  ]
+  [[message.variant]]
+  mux = 0x23
+  name = "cmd_calibration"
+  signals = [{ name = "op", byte = 1, type = "u8", enum = { 1 = "STORE", 2 = "CLEAR" } }]
+  [[message.variant]]
+  mux = 0x24
+  name = "cmd_save"
+  [[message.variant]]
+  mux = 0x25
+  name = "cmd_revert"
+  [[message.variant]]
+  mux = 0x26
+  name = "cmd_reboot"
+  [[message.variant]]
+  mux = 0x27
+  name = "cmd_get_board_info"
+  signals = [{ name = "page", byte = 1, type = "u8" }]
+  [[message.variant]]
+  mux = 0x28
+  name = "cmd_get_param"
+  signals = [{ name = "param", byte = 1, type = "u8", enum = { 1 = "NODE_ID", 2 = "INVERT", 0x10 = "VELOCITY_INTERVAL_MS", 0x20 = "CURRENT_P", 0x21 = "CURRENT_I", 0x22 = "CURRENT_TF", 0x23 = "COG_COMP", 0x24 = "BATTERY_CELLS", 0x25 = "BATTERY_TYPE", 0x30 = "FOC_LOOP_HZ" } }]
+  [[message.variant]]
+  mux = 0x29
+  name = "cmd_cogging"
+  signals = [{ name = "op", byte = 1, type = "u8", enum = { 0 = "STATUS", 1 = "CALIBRATE", 2 = "REFINE", 3 = "ABORT", 4 = "CLEAR", 5 = "RESULT", 6 = "READ", 7 = "INFO" } }]
+
+# =============================================================== outputs
+[[output]]
+name = "Motor current"
+message = "current_cmd"
+period_ms = 10
+
+# =============================================================== commands
+[[command]]
+name = "Start FOC"
+id = "0x020 + n"
+data = "10"
+reply_id = "0x100 + n"
+reply = "10"
+timeout_ms = 4000
+help = "Motor init + alignment (1-3 s; the wheel may move). Reply ok = 1 / failed = 0. Refused (error BATTERY_LOW) while the battery is low."
+
+[[command]]
+name = "Get info"
+id = "0x020 + n"
+data = "20"
+reply_id = "0x100 + n"
+reply = "20"
+nack = "FE 20"
+
+[[command]]
+name = "Get board info"
+id = "0x020 + n"
+data = "27 {page:u8}"
+args = [{ name = "page", default = 0, min = 0, max = 7 }]
+reply_id = "0x100 + n"
+reply = "27"
+nack = "FE 27"
+help = "page 0 = capabilities and hardware revision, 1-5 = model name, 6-7 = serial number"
+
+[[command]]
+name = "Get config"
+id = "0x020 + n"
+data = "21 {which:u8}"
+args = [{ name = "which", default = 0, min = 0, max = 1 }]
+reply_id = "0x100 + n"
+reply = "21"
+nack = "FE 21"
+help = "which: 0 = active settings, 1 = pending (unsaved) settings"
+
+[[command]]
+name = "Get param"
+id = "0x020 + n"
+data = "28 {param:u8}"
+args = [{ name = "param", default = 0x24, min = 0, max = 255 }]
+reply_id = "0x100 + n"
+reply = "28"
+nack = "FE 28"
+help = "Read one parameter: 0x10 velocity interval, 0x20-0x22 current loop P/I/filter, 0x23 anti-cogging, 0x24 battery cells, 0x25 battery type, 0x30 FOC loop Hz"
+
+[[command]]
+name = "Set node ID"
+id = "0x020 + n"
+data = "22 01 {node_id:f32be}"
+args = [{ name = "node_id", default = 1, min = 1, max = 15 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+confirm = true
+help = "Pending until Save (which reboots). The board's CAN IDs change after the reboot!"
+
+[[command]]
+name = "Set invert"
+id = "0x020 + n"
+data = "22 02 {invert:f32be}"
+args = [{ name = "invert", default = 0, min = 0, max = 1 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Flips the sign of the current command and the reported velocity. Pending until Save."
+
+[[command]]
+name = "Set velocity interval"
+id = "0x020 + n"
+data = "22 10 {value:f32be}"
+args = [{ name = "value", default = 10, min = 1, max = 100 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Velocity telemetry period in ms. Runtime only: back to 10 ms after a reset."
+
+[[command]]
+name = "Set current P"
+id = "0x020 + n"
+data = "22 20 {p:f32be}"
+args = [{ name = "p", default = 3.0, min = 0, max = 50 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Current loop P in V/A (default 3). Applies at once; Save keeps it."
+
+[[command]]
+name = "Set current I"
+id = "0x020 + n"
+data = "22 21 {i:f32be}"
+args = [{ name = "i", default = 300, min = 0, max = 100000 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Current loop I in V/(A s) (default 300). Applies at once; Save keeps it."
+
+[[command]]
+name = "Set current filter"
+id = "0x020 + n"
+data = "22 22 {tf_s:f32be}"
+args = [{ name = "tf_s", default = 0.00053, min = 0, max = 0.01 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Current measurement filter time constant in SECONDS (default 0.00053). Applies at once; Save keeps it."
+
+[[command]]
+name = "Set anti-cogging"
+id = "0x020 + n"
+data = "22 23 {mode:f32be}"
+args = [{ name = "mode", default = 1, min = 0, max = 2 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Anti-cogging compensation: 0 off, 1 on, 2 slots only. Applies at once; Save keeps it."
+
+[[command]]
+name = "Set battery cells"
+id = "0x020 + n"
+data = "22 24 {cells:f32be}"
+args = [{ name = "cells", default = 3, min = 0, max = 5 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "Cells in series: 2-5, or 0 = not set (no battery checks). Applies at once; Save keeps it."
+
+[[command]]
+name = "Set battery type"
+id = "0x020 + n"
+data = "22 25 {battery_type:f32be}"
+args = [{ name = "battery_type", default = 0, min = 0, max = 2 }]
+reply_id = "0x100 + n"
+reply = "22"
+nack = "FE 22"
+help = "0 LiPo, 1 LiHV, 2 Li-Ion. Applies at once; Save keeps it."
+
+[[command]]
+name = "Store calibration"
+id = "0x020 + n"
+data = "23 01"
+reply_id = "0x100 + n"
+reply = "23"
+nack = "FE 23"
+help = "Keep this boot's FOC alignment (FOC must be running). Pending until Save."
+
+[[command]]
+name = "Clear calibration"
+id = "0x020 + n"
+data = "23 02"
+reply_id = "0x100 + n"
+reply = "23"
+nack = "FE 23"
+help = "Forget the stored alignment: the next Start FOC aligns. Pending until Save."
+
+[[command]]
+name = "Cogging status"
+id = "0x020 + n"
+data = "29 00"
+reply_id = "0x100 + n"
+reply = "29"
+nack = "FE 29"
+
+[[command]]
+name = "Cogging calibrate"
+id = "0x020 + n"
+data = "29 01"
+reply_id = "0x100 + n"
+reply = "29"
+nack = "FE 29"
+help = "Measure the cogging: FOC running, wheel free to turn, ~55 s. Pending until Save."
+
+[[command]]
+name = "Cogging refine"
+id = "0x020 + n"
+data = "29 02"
+reply_id = "0x100 + n"
+reply = "29"
+nack = "FE 29"
+help = "Measure again with the table applied and add what is left (~55 s)."
+
+[[command]]
+name = "Cogging abort"
+id = "0x020 + n"
+data = "29 03"
+reply_id = "0x100 + n"
+reply = "29"
+nack = "FE 29"
+
+[[command]]
+name = "Cogging clear"
+id = "0x020 + n"
+data = "29 04"
+reply_id = "0x100 + n"
+reply = "29"
+nack = "FE 29"
+confirm = true
+help = "Forget the anti-cogging table. Pending until Save."
+
+[[command]]
+name = "Cogging result"
+id = "0x020 + n"
+data = "29 05"
+reply_id = "0x100 + n"
+reply = "29"
+nack = "FE 29"
+help = "How good the last calibration was: coverage, forward/backward agreement, noise."
+
+[[command]]
+name = "Save"
+id = "0x020 + n"
+data = "24"
+reply_id = "0x100 + n"
+reply = "24"
+nack = "FE 24"
+confirm = true
+help = "Stops the motor, writes the pending settings to flash and reboots."
+
+[[command]]
+name = "Revert"
+id = "0x020 + n"
+data = "25"
+reply_id = "0x100 + n"
+reply = "25"
+nack = "FE 25"
+help = "Discard unsaved changes (the current loop, anti-cogging and battery go back too)."
+
+[[command]]
+name = "Reboot"
+id = "0x020 + n"
+data = "26"
+reply_id = "0x100 + n"
+reply = "26"
+nack = "FE 26"
+confirm = true
+help = "The motor stops. Unsaved changes are lost."
+
+# =============================================================== sequences (Rhai scripts)
+[[sequence]]
+name = "Info"
+help = "Firmware version, board model, serial number, capabilities and battery"
+script = '''
+fn hex6(x) {
+    let digits = "0123456789ABCDEF";
+    let s = "";
+    for i in 0..6 { s += digits.sub_string((x >> (20 - 4 * i)) & 15, 1); }
+    s
+}
+if !heard(n, 600) { warn(`node ${n}: no status received`); return; }
+let r = send("Get info", n);
+if is_none(r) { warn(`node ${n}: no GET_INFO reply - firmware 1.0 (no configuration over CAN)`); return; }
+let b = send("Get board info", n, [0]);
+let model = "";
+for p in 1..6 {
+    let page = send("Get board info", n, [p]);
+    if is_none(page) || "nack" in page { break; }
+    model += page.chars;
+    if page.chars.len() < 6 { break; }
+}
+let caps = if is_none(b) || "nack" in b { "?" } else { b.caps };
+info(`node ${n}: ${model}, firmware ${r.fw_major}.${r.fw_minor}.${r.fw_patch}, protocol ${r.protocol}, capabilities ${caps}`);
+if r.protocol >= 7 {
+    let s1 = send("Get board info", n, [6]);
+    let s2 = send("Get board info", n, [7]);
+    if !is_none(s1) && !is_none(s2) && !("nack" in s1) && !("nack" in s2) {
+        info(`node ${n}: serial number ${hex6(s1.a)}${hex6(s1.b)}${hex6(s2.a)}${hex6(s2.b)}`);
+    }
+}
+if r.protocol >= 8 {
+    let c = send("Get param", n, [0x24]);
+    let t = send("Get param", n, [0x25]);
+    if !is_none(c) && !is_none(t) {
+        info(`node ${n}: battery ${c.value}${if c.value == "not set" { "" } else { " " + t.value }}, supply ${text("status.supply", n)}, battery flags ${text("status.battery", n)}`);
+    }
+}
+let c = send("Get config", n, [0]);
+let p = send("Get config", n, [1]);
+if !is_none(p) && "UNSAVED" in p.flags { warn(`node ${n}: has unsaved setting changes`); }
+'''
+
+[[sequence]]
+name = "Start FOC both"
+help = "START_FOC to every motor card's node at once; they align in parallel"
+script = '''
+let targets = [];
+for c in cards {
+    if heard(c, 1000) { targets.push(c); } else { warn(`node ${c}: no status received, not starting it`); }
+}
+if targets.is_empty() { check("Start FOC both", false, "no driver online"); return; }
+let t = timestamp();
+for c in targets { send_only("Start FOC", c); }
+info(`Waiting up to 4 s for nodes ${targets} (the drivers send nothing while they align)...`);
+wait_until(|| targets.all(|x| age("start_foc.ok", x) < t.elapsed * 1000.0), 4000);
+for c in targets {
+    let fresh = age("start_foc.ok", c) < t.elapsed * 1000.0;
+    let ok = fresh && value("start_foc.ok", c) == 1.0;
+    let why = if "LOW" in text("status.battery", c) { " (battery low)" } else { "" };
+    check(`Start FOC node ${c}`, ok, if !fresh { "no reply within 4 s" } else if ok { `OK (${fmt(t.elapsed, 1)} s)` } else { `FAILED${why}` });
+}
+'''
+
+[[sequence]]
+name = "Auto test"
+stop_after = true
+help = "Heartbeat, Start FOC, timeouts, telemetry rate, direction, partner frame, NaN and short frames. The motor spins!"
+script = '''
+let I = abs(slider("Motor current", n));
+if I < 0.05 { I = 0.3; }
+let partner = if n % 2 == 1 { n + 1 } else { n - 1 };
+let cur_id = 0x010 + (n - 1) / 2;
+release("Motor current", n);
+info(`Auto test node ${n} with ${fmt(I, 2)} A`);
+let whole = start_measure();
+
+// 1. heartbeat
+let m = measure(1000);
+let c = m.count("status", n);
+if c == 0 { check("Status heartbeat", false, `nothing from node ${n}: check the node ID, bitrate, termination and GND`); abort("no heartbeat"); }
+check("Status heartbeat", c >= 8 && c <= 12, `${c} frames in 1 s (expect 10)`);
+info(`Driver state ${text("status.state", n)}, flags ${text("status.flags", n)}`);
+let mv = value("status.supply", n);
+check("Supply voltage in the heartbeat", !is_none(mv) && mv >= 6.0 && mv <= 30.0, `${text("status.supply", n)} (expect 6-30 V)`);
+let r = send("Get info", n);
+if check("CMD_GET_INFO answered", !is_none(r), if is_none(r) { "no reply: firmware 1.0" } else { `firmware ${r.fw_major}.${r.fw_minor}.${r.fw_patch}` }) {
+    check("CAN protocol 3 or later (node IDs)", r.protocol >= 3, `protocol ${r.protocol}`);
+}
+
+// 2. Start FOC
+let r = send("Start FOC", n);
+if !check("Start FOC", !is_none(r) && r.ok == 1.0, if is_none(r) { "no reply within 4 s" } else if "LOW" in text("status.battery", n) { "refused: battery low" } else { `reply ${r.ok}` }) { abort("FOC did not start"); }
+let m = measure(300);
+check("State is running after start", text("status.state", n) == "RUNNING", text("status.state", n));
+check("Timeout flag set while no commands are sent", m.seen("status.flags", n, "CMD_TIMEOUT"), text("status.flags", n));
+
+// 3. zero current clears the timeout; velocity telemetry rate
+drive("Motor current", n, 0.0);
+let m = measure(1000);
+check("Current commands clear the timeout flag", !("CMD_TIMEOUT" in text("status.flags", n)), text("status.flags", n));
+let vc = m.count("velocity", n);
+check("Velocity telemetry rate", vc >= 80 && vc <= 110, `${vc} frames in 1 s (expect ~100)`);
+
+// 4./5. direction
+for s in [1, -1] {
+    drive("Motor current", n, s * I);
+    wait(2000);
+    let m = measure(1000);
+    let v = m.avg("velocity.velocity", n);
+    let name = if s > 0 { "Positive current spins forward" } else { "Negative current spins backward" };
+    check(name, !is_none(v) && s * v > 2.0, `${fmt(s * I, 2)} A -> mean ${fmt(v, 2)} rad/s`);
+}
+
+// 6. the partner node's half of the current frame is ignored
+drive("Motor current", n, 0.0);
+wait(3000);
+let v0 = abs(value("velocity.velocity", n));
+drive("Motor current", partner, I);
+wait(2000);
+let v1 = abs(value("velocity.velocity", n));
+release("Motor current", partner);
+check("Partner node's half of the current frame is ignored", v1 <= v0 + 1.0, `|vel| ${fmt(v0, 2)} -> ${fmt(v1, 2)} rad/s while ${fmt(I, 2)} A sent to node ${partner}`);
+
+// 7. command timeout while spinning
+drive("Motor current", n, I);
+wait(2000);
+release("Motor current", n);
+let m = measure(400);
+check("Command timeout after 400 ms of silence", m.seen("status.flags", n, "CMD_TIMEOUT"), text("status.flags", n));
+drive("Motor current", n, 0.0);
+wait(500);
+check("Timeout clears when commands resume", !("CMD_TIMEOUT" in text("status.flags", n)), text("status.flags", n));
+
+// 8. short frames and 9. NaN are ignored
+release("Motor current", n);
+repeat_raw(cur_id, "00 00 00 00", 10, 400);
+check("4-byte current frames are ignored", "CMD_TIMEOUT" in text("status.flags", n), text("status.flags", n));
+drive("Motor current", n, 0.0);
+wait(500);
+drive("Motor current", n, NAN);
+wait(400);
+check("NaN current is ignored", "CMD_TIMEOUT" in text("status.flags", n), text("status.flags", n));
+drive("Motor current", n, 0.0);
+wait(500);
+
+// 10. START_FOC while running replies at once
+let t = timestamp();
+let r = send("Start FOC", n);
+check("START_FOC while running replies immediately", !is_none(r) && r.ok == 1.0 && t.elapsed < 0.2, `after ${fmt(t.elapsed * 1000.0, 0)} ms`);
+
+// 11. the whole run
+let w = whole.stop();
+check("No CMD_ERROR frames during the test", w.count("error", n) == 0, `${w.count("error", n)} received`);
+check("No driver fault flag during the test", !w.seen("status.flags", n, "DRV_FAULT"));
+check("No battery LOW / CRITICAL flag during the test", !w.seen("status.battery", n, "LOW"), text("status.battery", n));
+check("No CAN bus errors reported by the adapter", w.bus_errors() == 0, `${w.bus_errors()} reported`);
+drive("Motor current", n, 0.0);
+wait(300);
+'''
+
+[[sequence]]
+name = "Bus-off test"
+stop_after = true
+help = "Unplug the CAN cable while the motor runs: the driver must stop, recover and accept commands again."
+script = '''
+let I = slider("Motor current", n);
+if abs(I) < 0.05 { I = 0.3; }
+if text("status.state", n) != "RUNNING" {
+    let r = send("Start FOC", n);
+    if is_none(r) || r.ok != 1.0 { abort("Start FOC failed"); }
+}
+drive("Motor current", n, I);
+wait(1500);
+prompt("Now UNPLUG the CAN cable for 2-5 s, then plug it back in. (waiting up to 60 s)");
+let lost = wait_until(|| age("status.state", n) > 500, 60000);
+if !check("Cable unplugged (heartbeat stopped)", lost, if lost { "detected" } else { "no gap within 60 s" }) { abort("cable test stopped"); }
+let t = timestamp();
+let back = wait_until(|| age("status.state", n) < 200, 60000);
+if !check("Driver back on the bus", back, if back { `after ${fmt(t.elapsed, 1)} s` } else { "nothing within 60 s - did it reset into DFU? (CAN_RX is BOOT0)" }) { abort("driver did not come back"); }
+let m = measure(1000);
+check("Still running (no reset)", text("status.state", n) == "RUNNING", text("status.state", n));
+check("Commands accepted again", !("CMD_TIMEOUT" in text("status.flags", n)), text("status.flags", n));
+check("Velocity telemetry resumed", m.count("velocity", n) >= 80, `${m.count("velocity", n)} frames in 1 s`);
+info("Check the serial log: it should show 'No current command for 100 ms - applying 0 A' while unplugged,");
+info("and 'CAN bus-off - attempting recovery' / 'CAN bus recovered' if the driver went bus-off.");
+'''
+
+[[sequence]]
+name = "Read settings"
+help = "Read the active and pending settings and every parameter"
+script = '''
+let a = send("Get config", n, [0]);
+let p = send("Get config", n, [1]);
+if is_none(a) { warn(`node ${n}: no GET_CONFIG reply`); return; }
+let r = send("Get info", n);
+if is_none(r) || r.protocol < 5 { return; }      // GET_PARAM since protocol 5
+for x in [0x10, 0x20, 0x21, 0x22, 0x30] { send("Get param", n, [x]); }
+if r.protocol >= 7 { send("Get param", n, [0x23]); }
+if r.protocol >= 8 { send("Get param", n, [0x24]); send("Get param", n, [0x25]); }
+'''
+
+[[sequence]]
+name = "Change node ID"
+args = [{ name = "new_id", default = 1, min = 1, max = 15 }]
+help = "Pending until Save & reboot. Refused if another board already uses that ID."
+script = '''
+if new_id != n && heard(new_id, 2000) {
+    abort(`Node ${new_id} is already on the bus. Two boards with the same node ID can't be told apart (only USB serial 'set node' can fix that).`);
+}
+let r = send("Set node ID", n, [new_id]);
+if is_none(r) { error("no reply"); } else if r.status != "OK" { error(`refused: ${r.status}`); } else { info(`node ${n}: node ID ${new_id} is pending - press Save & reboot`); }
+send("Get config", n, [1]);
+'''
+
+[[sequence]]
+name = "Set battery"
+args = [
+  { name = "cells", default = 3, min = 0, max = 5 },
+  { name = "battery_type", default = 0, min = 0, max = 2 },
+]
+help = "Cells in series (2-5, 0 = not set) and type (0 LiPo, 1 LiHV, 2 Li-Ion). Applies at once; Save & reboot keeps it."
+script = '''
+let names = ["LiPo", "LiHV", "Li-Ion"];
+let low_min = [3.0, 3.0, 2.5];
+let cutoff = [3.3, 3.3, 3.0];
+let storage = [3.8, 3.85, 3.7];
+let full = [4.2, 4.35, 4.2];
+if cells != 0 && (cells < 2 || cells > 5) { abort("cells must be 2-5, or 0 = not set"); }
+let k = if battery_type < 0.5 { 0 } else if battery_type < 1.5 { 1 } else { 2 };
+let r = send("Set battery cells", n, [cells]);
+if is_none(r) { abort("no reply"); }
+if "nack" in r || r.status != "OK" { abort(`refused (firmware before 1.8 has no battery settings)`); }
+let r = send("Set battery type", n, [k]);
+if is_none(r) || "nack" in r || r.status != "OK" { abort("battery type refused"); }
+send("Get param", n, [0x24]);
+send("Get param", n, [0x25]);
+if cells == 0 {
+    info(`node ${n}: battery not set - no battery checks`);
+} else {
+    info(`node ${n}: ${cells}S ${names[k]}: critical below ${fmt(low_min[k] * cells, 2)} V, low below ${fmt(cutoff[k] * cells, 2)} V, storage ${fmt(storage[k] * cells, 2)} V, full ${fmt(full[k] * cells, 2)} V`);
+}
+wait(300);
+info(`node ${n}: supply ${text("status.supply", n)}, battery flags ${text("status.battery", n)}. Press Save & reboot to keep it.`);
+'''
+
+[[sequence]]
+name = "Set current loop"
+args = [
+  { name = "p", default = 3.0, min = 0, max = 50 },
+  { name = "i", default = 300, min = 0, max = 100000 },
+  { name = "filter_ms", default = 0.53, min = 0, max = 10 },
+]
+help = "Current loop P (V/A), I (V/(A s)) and measurement filter (ms). Applies at once, also while running; Save & reboot keeps it."
+script = '''
+for x in [["Set current P", p], ["Set current I", i], ["Set current filter", filter_ms / 1000.0]] {
+    let r = send(x[0], n, [x[1]]);
+    if is_none(r) { abort("no reply"); }
+    if "nack" in r || r.status != "OK" { abort(`${x[0]} refused: ${if "nack" in r { "firmware before 1.4" } else { r.status }}`); }
+}
+for x in [0x20, 0x21, 0x22] { send("Get param", n, [x]); }
+info(`node ${n}: current loop P ${text("param_current_p.value", n)}, I ${text("param_current_i.value", n)}, filter ${text("param_current_tf.value", n)}`);
+'''
+
+[[sequence]]
+name = "Anti-cogging calibration"
+args = [{ name = "refine", default = 0, min = 0, max = 1 }]
+help = "Measures the cogging (refine = 1: on top of the existing table). FOC running, wheel free to turn, ~55 s. Pending until Save."
+script = '''
+let reasons = ["", "FOC stopped", "a current command arrived", "stalled (wheel blocked?)", "aborted", "angles missed", "refine without a table"];
+if text("status.state", n) != "RUNNING" { abort("start FOC first"); }
+if !confirm("The wheel turns slowly one turn each way (~55 s). It must be free to turn, and nothing may send current commands meanwhile.\n\nStart?") { return; }
+release("Motor current", n);
+let r = send(if refine > 0.5 { "Cogging refine" } else { "Cogging calibrate" }, n);
+if is_none(r) { abort("no reply"); }
+if "nack" in r { abort("firmware before 1.7 (or built without anti-cogging)"); }
+if r.status != "OK" { abort(`refused: ${r.status}`); }
+let t = timestamp();
+let last = -1;
+loop {
+    wait(1000);
+    let s = send("Cogging status", n);
+    if is_none(s) { continue; }
+    if s.state == "DONE" { break; }
+    if s.state == "FAILED" {
+        let why = if s.progress < reasons.len() { reasons[s.progress] } else { `${s.progress}` };
+        check("Anti-cogging calibration", false, why);
+        return;
+    }
+    if s.progress / 10 != last { last = s.progress / 10; info(`${s.state} ${s.progress} %`); }
+    if t.elapsed > 150.0 { send("Cogging abort", n); abort("no result after 150 s"); }
+}
+let s = send("Cogging status", n);
+let q = send("Cogging result", n);
+check("Anti-cogging calibration", true, `table ${text("cog_status.peak_to_peak", n)} peak-to-peak, friction ${text("cog_status.friction", n)}`);
+if !is_none(q) { info(`coverage ${q.coverage} %, forward/backward agreement ${q.agreement} %, noise left out ${q.noise} mA`); }
+info("Switch it on with 'Set anti-cogging' (1), then Save & reboot to keep the table.");
+'''
+
+[[sequence]]
+name = "Save & reboot"
+help = "Write the pending settings to flash; the board stops its motor and reboots. This card follows a changed node ID."
+script = '''
+let pend = send("Get config", n, [1]);
+let new_id = if is_none(pend) { 0 } else { pend.node_id };
+let msg = "Save the pending settings to flash?\n\nThe board stops its motor and reboots.";
+if new_id != 0 && new_id != n { msg += `\n\nIts node ID changes from ${n} to ${new_id}; this card follows it to the new ID.`; }
+if !confirm(msg) { return; }
+release("Motor current", n);
+let r = send("Save", n);
+if is_none(r) { error("no reply to Save"); return; }
+if r.status != "OK" { error(`Save refused: ${r.status}`); return; }
+if new_id != 0 && new_id != n { set_node(new_id); }
+info("Saved - the board reboots.");
+'''
+
+[[sequence]]
+name = "Re-run alignment"
+help = "Clear the stored sensor alignment, align again with Start FOC, then store it."
+script = '''
+let a = send("Get config", n, [0]);
+let stored = !is_none(a) && "CALIBRATION" in a.flags;
+if text("status.state", n) == "RUNNING" && !stored {
+    if confirm("FOC is running with a fresh alignment (none was stored).\n\nStore it and save? The board reboots and uses it from then on.") {
+        send("Store calibration", n);
+        send("Save", n);
+    }
+    return;
+}
+if confirm("Re-running the sensor alignment takes three steps:\n\n1. Now: clear the stored alignment and save (the board reboots).\n2. Press Start FOC: with nothing stored the board aligns (the wheel moves a little).\n3. Press 'Re-run alignment' again to store the new alignment and save.\n\nDo step 1 now?") {
+    send("Clear calibration", n);
+    send("Save", n);
+}
+'''
+
+# =============================================================== the Device page
+[[card]]
+node_select = true
+instances = [
+  { title = "Left motor", node = 1, color = "#268bd2" },
+  { title = "Right motor", node = 2, color = "#d33682" },
+]
+widgets = [
+  { type = "ids", messages = ["current_cmd", "command", "telemetry"] },
+  { type = "text", small = true, text = "{model_1.chars}{model_2.chars}{model_3.chars}{model_4.chars}{model_5.chars} · fw {info.fw_major}.{info.fw_minor}.{info.fw_patch} · protocol {info.protocol}", stale_ms = 86400000, stale_text = "firmware: press Info" },
+  { type = "row", widgets = [
+    { type = "online", online = "driver online", offline = "no status" },
+    { type = "badge", signal = "status.state", stale_ms = 600, colors = { RUNNING = "green", IDLE = "gray", FAULT = "red" } },
+    { type = "value", signal = "velocity.velocity", large = true, stale_ms = 600 },
+  ] },
+  { type = "flags", signal = "status.flags", stale_ms = 600 },
+  { type = "row", widgets = [
+    { type = "text", small = true, text = "battery {param_battery_cells.value} {param_battery_type.value}", stale_ms = 86400000, stale_text = "battery: press Info" },
+    { type = "flags", signal = "status.battery", stale_ms = 600 },
+  ] },
+  { type = "text", text = "{status.supply}   {status.input_current}   {status.power}", stale_ms = 600, stale_text = "– V   – A   – W" },
+  { type = "text", text = "commanded: {current_cmd.current}   measured q {velocity.current_q}  d {velocity.current_d}", stale_ms = 150, stale_text = "not sending (NaN / nothing: the driver times out to 0 A)" },
+  { type = "rate", message = "current_cmd", label = "current frames from another controller", gap_warn_ms = 100 },
+  { type = "text", small = true, text = "driver errors: {count:error} (last {error.code})   refused commands: {count:nack}" },
+  { type = "separator" },
+  { type = "button", command = "Start FOC" },
+  { type = "slider", output = "Motor current", presets = [-1.0, -0.5, -0.2, 0.0, 0.2, 0.5, 1.0] },
+  { type = "row", widgets = [
+    { type = "button", sequence = "Auto test", confirm = "Run the auto test on node {n}? The motor WILL spin." },
+    { type = "button", sequence = "Bus-off test" },
+    { type = "button", sequence = "Info" },
+    { type = "button", open = "Settings", label = "Settings…" },
+  ] },
+]
+
+[[card]]
+title = "Both"
+widgets = [
+  { type = "row", widgets = [
+    { type = "button", sequence = "Start FOC both" },
+    { type = "link", output = "Motor current", label = "Link sliders + Send" },
+    { type = "button", action = "abort", label = "Abort test" },
+    { type = "button", action = "stop", label = "STOP both  (Esc)", danger = true },
+  ] },
+  { type = "bus" },
+]
+
+[[card]]
+title = "Velocity and current"
+widgets = [
+  { type = "plot", title = "Shaft velocity (rad/s)", seconds = 20, height = 180, min_range = 5, series = [{ signal = "velocity.velocity", node = "cards" }] },
+  { type = "plot", title = "Commanded current (A)", seconds = 20, height = 100, min_range = 0.5, series = [{ signal = "current_cmd.current", node = "cards" }] },
+  { type = "plot", title = "Measured q current (A)", seconds = 20, height = 100, min_range = 0.5, series = [{ signal = "velocity.current_q", node = "cards" }] },
+  { type = "plot", title = "Supply (V)", seconds = 60, height = 90, min_range = 1, series = [{ signal = "status.supply", node = "cards" }] },
+]
+
+[[card]]
+title = "Log"
+widgets = [{ type = "log", height = 240 }]
+
+# opened by "Settings…" on a motor card, for that card's node
+[[card]]
+title = "Settings"
+popup = true
+widgets = [
+  { type = "ids", messages = ["command", "telemetry"] },
+  { type = "text", text = "active:   node {config_active.node_id} · {config_active.flags} · zero angle {config_active.zero_angle}", stale_ms = 86400000, stale_text = "active:   – (press Refresh)" },
+  { type = "text", text = "pending: node {config_pending.node_id} · {config_pending.flags} · zero angle {config_pending.zero_angle}", stale_ms = 86400000, stale_text = "pending: –" },
+  { type = "text", text = "current loop P {param_current_p.value} · I {param_current_i.value} · filter {param_current_tf.value} · FOC loop {param_foc_loop_hz.value}", stale_ms = 86400000, stale_text = "current loop: – (press Refresh; firmware 1.4+)" },
+  { type = "text", text = "anti-cogging {param_cog_comp.value} · battery {param_battery_cells.value} {param_battery_type.value}", stale_ms = 86400000, stale_text = "anti-cogging, battery: – (press Refresh; firmware 1.7+ / 1.8+)" },
+  { type = "separator" },
+  { type = "text", small = true, text = "Change (pending until Save & reboot)" },
+  { type = "button", sequence = "Change node ID", label = "Set node" },
+  { type = "button", command = "Set invert" },
+  { type = "row", widgets = [
+    { type = "button", command = "Store calibration", label = "Store this boot's alignment" },
+    { type = "button", command = "Clear calibration", label = "Clear alignment" },
+  ] },
+  { type = "separator" },
+  { type = "text", small = true, text = "Apply at once, and Save & reboot keeps them" },
+  { type = "button", sequence = "Set battery" },
+  { type = "button", sequence = "Set current loop" },
+  { type = "button", command = "Set anti-cogging" },
+  { type = "row", widgets = [
+    { type = "button", sequence = "Anti-cogging calibration", label = "Anti-cogging calibration…" },
+    { type = "button", command = "Cogging abort", label = "Abort calibration" },
+    { type = "button", command = "Cogging clear", label = "Clear table" },
+  ] },
+  { type = "separator" },
+  { type = "text", small = true, text = "Runtime (applies at once, back to default after a reset)" },
+  { type = "button", command = "Set velocity interval", label = "Velocity telemetry (ms)" },
+  { type = "separator" },
+  { type = "row", widgets = [
+    { type = "button", sequence = "Save & reboot" },
+    { type = "button", command = "Revert" },
+    { type = "button", command = "Reboot" },
+    { type = "button", sequence = "Re-run alignment", label = "Re-run alignment…" },
+    { type = "button", sequence = "Read settings", label = "Refresh" },
+  ] },
+]
+
+[layout]
+columns = [["Left motor", "Both", "Log"], ["Right motor", "Velocity and current"]]
+widths = [1.0, 1.0]
