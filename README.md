@@ -16,10 +16,22 @@ This repository holds the hardware for each board and one firmware that runs on 
 | **5 V supply** | DRV8316 buck | AP63205 buck; can run from USB alone |
 | **Power input** | 2-pin, 5–35 V | XT30, 5–35 V |
 | **CAN** | TJA1051T/3, 2 × JST-PH, jumper termination | ATA6561, JST-GH, solder-jumper termination |
+| **FOC loop** | not measured yet | ~15 kHz (firmware 1.9) |
 | **Extras** | User button (DFU), SPI3 header | I²C and SPI3 headers, RGB LEDs, footprints for an IMU and a BME280 |
 | **Firmware environment** | `bldc_driver_v02` | `minifoc_mk2` |
 
 Each board page covers its features, pin mapping, connectors, jumpers and manufacturing files.
+
+## Firmware
+
+- **Current (torque) control** with SimpleFOC: the host sends target currents, the board sends back shaft velocity and the measured q/d currents every 10 ms, and a status heartbeat every 100 ms.
+- **CAN 1 Mbit/s, classic CAN 2.0 or CAN FD** with a 5 Mbit/s data phase. The board answers in whatever format the host uses, so CAN 2.0 and CAN FD controllers both work unchanged.
+- **Up to 15 boards on one bus** (node IDs), configured over USB serial or CAN; settings are kept in flash.
+- **Stored encoder alignment**, so FOC starts without turning the wheel.
+- **Anti-cogging**: measures the motor's cogging once and cancels it.
+- **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack.
+- **Safety**: command timeout, watchdog, DRV8316 fault reporting, CAN bus-off recovery.
+- A **bench-test firmware** (`motor_test`) that brings up a new board or motor step by step.
 
 ## Repository layout
 
@@ -68,7 +80,7 @@ Folders are named after the board and revision (`bldc_driver_v02`, `minifoc_mk2`
    set battery lipo   # ... and type (lipo, lihv, liion): low-battery flags, no FOC start on an empty pack
    save               # writes to flash and reboots
    ```
-5. **Drive it over CAN** at 1 Mbit/s:
+5. **Drive it over CAN** at 1 Mbit/s (classic CAN, or CAN FD with a 5 Mbit/s data phase):
    - Send `0x10` to the board's command ID (`0x020` + node, e.g. `0x021` for node 1) to align and start FOC.
    - Wait for the `[0x10][1.0f]` reply.
    - Stream target currents in amps as two big-endian floats on ID `0x010` (nodes 1 and 2; `0x011` for 3 and 4, and so on) at least every 100 ms.

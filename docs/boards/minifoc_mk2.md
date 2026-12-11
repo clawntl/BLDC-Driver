@@ -25,7 +25,7 @@ MiniFOC is a round, motor-mounted version of BLDC-Driver: the same **STM32G431**
 | **Power monitor** | INA226 on a 3 mΩ shunt (bus voltage, current and power over I²C, address `0x40`) |
 | **Position sensor** | AS5047P 14-bit magnetic encoder, centred on the bottom of the board |
 | **Optional sensors** | LSM6DSV16X 6-axis IMU (SPI3) and BME280 temperature/humidity/pressure sensor (I²C, `0x76`). Normally not fitted; the firmware doesn't use them yet |
-| **Communication** | CAN FD-capable ATA6561 transceiver on a JST-GH 3-pin connector, with solder-jumper 120 Ω termination. The firmware uses 1 Mbit/s classic CAN |
+| **Communication** | CAN FD-capable ATA6561 transceiver on a JST-GH 3-pin connector, with solder-jumper 120 Ω termination. The firmware runs 1 Mbit/s classic CAN, or CAN FD with a 5 Mbit/s data phase when the host uses FD (firmware 1.9+) |
 | **Other I/O** | USB-C, SWD pads, SPI3 header (JST-SH 6-pin), I²C header (JST-SH 4-pin), BOOT and RST buttons, two WS2812B-2020 RGB LEDs, status LEDs |
 | **Board** | 40 mm diameter, 4 layers, 4 × M2.5 mounting holes on a 24 mm square (34 mm PCD) |
 

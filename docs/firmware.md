@@ -202,7 +202,9 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 1. **Boot.** The firmware waits up to 0.5 s for a serial terminal, loads settings, starts CAN (if the board is configured), measures VIN and configures the DRV8316. The motor is **not** energised yet.
 2. **Idle.** The board waits for `CMD_START_FOC` over CAN (or `start` on the console) and sends a status heartbeat every 100 ms, which includes the live supply voltage.
 3. **Start.** The board writes the DRV8316 registers again, in case the board booted on USB power before the motor supply was connected. It then runs `motor.init()`, current-sense initialisation and `initFOC()`. With a stored alignment this takes about 0.3 s on the v0.2 and about 3 s on the MiniFOC Mk2: the sensor alignment is skipped, and on the DRV8316 board so is SimpleFOC's current-sense check (`driverAlign()`, which pulses phases A and B for ~2.2 s and twitches the wheel). The phase-to-ADC wiring is fixed on the PCB, so instead the zero-current offsets are checked against `CURRENT_SENSE_OFFSET_MIN_V`/`_MAX_V`. Without a stored alignment both checks run, which takes a few seconds and turns the wheel. The serial console prints how long each part of the start took. CAN frames received during the start are discarded. The result is reported as a `CMD_START_FOC` reply, and a `CMD_ERROR` frame is sent on failure. A failed start can be retried. With a battery set, the start is refused while the battery is LOW (see [Battery](#battery-firmware-18)).
-4. **Running.** The board runs FOC current (torque) control. Target current comes from the board's current frame and is clamped to ±`MOTOR_CURRENT_LIMIT`. Shaft velocity is sent every 10 ms.
+4. **Running.** The board runs FOC current (torque) control. Target current comes from the board's current frame and is clamped to ±`MOTOR_CURRENT_LIMIT`. Shaft velocity is sent every 10 ms. The FOC loop runs as fast as `loop()` goes round: about 15–16 kHz on the MiniFOC Mk2 (firmware 1.9; `config` or `cur` shows it, CAN `PARAM_FOC_LOOP_HZ` reads it). Nothing in `loop()` may block: see [`CLAUDE.md`](../CLAUDE.md).
+
+**CAN format (firmware 1.9).** The board talks classic CAN, or CAN FD with a 5 Mbit/s data phase, whichever the host uses: every frame it sends goes out in the format of the host's last frame to it, and after 1 s without one it goes back to classic. See [CAN FD](can-protocol.md#can-fd-protocol-9).
 
 ### Safety features
 
@@ -347,7 +349,7 @@ The host tools need no changes: they show the model name and use the capability 
 |---|---|
 | `src/main.cpp` | `setup()` / `loop()`, status LED |
 | `src/motor_control.*` | SimpleFOC motor, driver, current sense and encoder; FOC start, command timeout, telemetry, fault polling |
-| `src/can_bus.*` | FDCAN setup and filters, frame encoding and decoding, heartbeat, bus-off recovery |
+| `src/can_bus.*` | FDCAN setup and filters, frame encoding and decoding, classic / FD (the host's format), heartbeat, bus-off recovery |
 | `src/board_settings.*` | Per-board settings in flash (EEPROM emulation, CRC-32 and version checked) |
 | `src/cogging.*` | Anti-cogging: calibration, the table (stored after the settings) and the compensation |
 | `src/battery.*` | Battery thresholds per type, the battery state and flags (the threshold logic is checked by `static_assert`s at build time) |
@@ -366,7 +368,7 @@ Settings live in the **last 2 KB flash page** (0x0801F800), so the firmware imag
 
 `board_upload.maximum_size = 129024` (in each board's `board.ini`) makes a build that would overlap the settings page fail at build time.
 
-What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes, ~27 KB left):
+What keeps the image small. Firmware 1.7.2 (bldc_driver_v02, with anti-cogging) is 99,068 bytes, down from 127,692 in 1.7.1, leaving ~29 KB below the settings page (1.8.0: 101,908 bytes; 1.9.0: 103,124 bytes, ~25 KB left; MiniFOC Mk2 1.9.0: 103,976 bytes):
 
 | | Saves (approx.) |
 |---|---|

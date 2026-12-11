@@ -1,6 +1,6 @@
 # CAN tools
 
-Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 9 (firmware 1.9). Open the adapter with CAN FD ticked (data 5 Mbit/s, 75 %, the profile's **Apply** sets it) to talk CAN FD with boards on firmware 1.9+; opened in classic mode it works with every firmware. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
+Use [CAN Bench](https://github.com/clawntl/can-bench) to drive and test boards over CAN from a PC. Load the device profile [`Firmware/tools/can-bench/bldc-driver.toml`](../Firmware/tools/can-bench/bldc-driver.toml), which covers CAN protocol 9 (firmware 1.9), in classic CAN or CAN FD. It works with any board running this firmware (BLDC-Driver, MiniFOC and later ones), because each board reports its own model name and capabilities.
 
 > [!CAUTION]
 > The motors **will** spin. Clamp them or lift the wheels before you start FOC or run a test.
@@ -11,7 +11,7 @@ The Python tools that came before (`cantest_gui.py`, `cantest.py`) are archived 
 
 1. Install CAN Bench from its [releases](https://github.com/clawntl/can-bench/releases). It works with CANable 2.5 adapters (Candlelight or Slcan firmware), such as a WeAct USB2CANFD v2.
 2. On the **Device** page, press **Load…** and pick `Firmware/tools/can-bench/bldc-driver.toml`.
-3. Press **Apply** to copy the profile's bus settings (1 Mbit/s, 87.5 % sample point, classic CAN) to the CAN Terminal page. Then open the adapter there.
+3. Press **Apply** to copy the profile's bus settings (1 Mbit/s, 87.5 % sample point; CAN FD data phase 5 Mbit/s, 75 %) to the CAN Terminal page. Then open the adapter there. With CAN FD ticked, CAN Bench (v0.3.5 or later) sends the profile's frames as FD with bit-rate switch and boards on firmware 1.9+ answer in FD; the **FD frames** switch on the Device page turns that off again. Untick CAN FD for boards with older firmware or a bus with classic-only nodes.
 
 To try the profile without hardware, start CAN Bench with `--demo` and open the *Demo bus*. Two simulated boards answer. The simulated boards run protocol 4, so the battery, current loop and anti-cogging settings are refused there.
 
