@@ -1,7 +1,7 @@
 //------------------------------------------------------------------------------
 //  SystemClock_Config for the custom STM32G431CBU6 board
 //
-//  Ported 1:1 from the CubeMX-generated Core/Src/main.c that was supplied
+//  Same clock tree as the CubeMX-generated Core/Src/main.c that was supplied
 //  for this board. The STM32duino Arduino core declares SystemClock_Config()
 //  as a __weak symbol and calls it once from its startup code before
 //  setup() runs, so this strong definition simply replaces the core's
@@ -16,59 +16,69 @@
 //    HSI48 + CRS   -> used for USB
 //
 //  IMPORTANT: this requires PWR boost mode (VOS1 boost) because 160 MHz is
-//  above the non-boosted VOS1 limit (150 MHz) on the G4. That is configured
-//  below exactly as CubeMX generated it.
+//  above the non-boosted VOS1 limit (150 MHz) on the G4.
 //------------------------------------------------------------------------------
 
 #include <Arduino.h>
 
 //------------------------------------------------------------------------------
-//  Error_Handler() used below is provided by the STM32duino core.
+//  Written with registers rather than HAL_RCC_OscConfig/HAL_RCC_ClockConfig:
+//  those two are ~1.5 KB of flash and nothing else calls them. The steps are
+//  the ones the HAL takes for this configuration. The firmware always starts
+//  from a reset (the CAN bootloader starts it through one), so the clocks are
+//  in their reset state here: HSI16 is SYSCLK and the PLL is off.
+//  Error_Handler() is provided by the STM32duino core.
 //------------------------------------------------------------------------------
 
+static void waitClockReady (volatile uint32_t &reg, uint32_t bit, uint32_t timeoutMs) {
+  const uint32_t start = HAL_GetTick () ;
+  while (!(reg & bit)) {
+    if (HAL_GetTick () - start > timeoutMs) Error_Handler () ;
+  }
+}
+
 extern "C" void SystemClock_Config (void) {
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
-  RCC_CRSInitTypeDef pInit = {0};
+  //--- Range 1 boost mode, needed above 150 MHz (VOS is range 1 after reset)
+  RCC->APB1ENR1 |= RCC_APB1ENR1_PWREN ;
+  (void) RCC->APB1ENR1 ;
+  PWR->CR5 &= ~PWR_CR5_R1MODE ;
 
-  //--- Configure the main internal regulator output voltage (boost mode, needed for 160 MHz)
-  HAL_PWREx_ControlVoltageScaling (PWR_REGULATOR_VOLTAGE_SCALE1_BOOST) ;
+  //--- Oscillators: HSE + HSI48
+  RCC->CR |= RCC_CR_HSEON ;
+  waitClockReady (RCC->CR, RCC_CR_HSERDY, HSE_STARTUP_TIMEOUT) ;
+  RCC->CRRCR |= RCC_CRRCR_HSI48ON ;
+  waitClockReady (RCC->CRRCR, RCC_CRRCR_HSI48RDY, 2) ;
 
-  //--- Oscillators: HSE + HSI48, PLL sourced from HSE
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI48 | RCC_OSCILLATORTYPE_HSE ;
-  RCC_OscInitStruct.HSEState       = RCC_HSE_ON ;
-  RCC_OscInitStruct.HSI48State     = RCC_HSI48_ON ;
-  RCC_OscInitStruct.PLL.PLLState   = RCC_PLL_ON ;
-  RCC_OscInitStruct.PLL.PLLSource  = RCC_PLLSOURCE_HSE ;
-  RCC_OscInitStruct.PLL.PLLM       = RCC_PLLM_DIV4 ;
-  RCC_OscInitStruct.PLL.PLLN       = 80 ;
-  RCC_OscInitStruct.PLL.PLLP       = RCC_PLLP_DIV2 ;
-  RCC_OscInitStruct.PLL.PLLQ       = RCC_PLLQ_DIV2 ;
-  RCC_OscInitStruct.PLL.PLLR       = RCC_PLLR_DIV2 ;
-  if (HAL_RCC_OscConfig (&RCC_OscInitStruct) != HAL_OK) {
-    Error_Handler () ;
-  }
+  //--- PLL from HSE: /4 (PLLM field 3) x80, R /2 (PLLR field 0) -> 160 MHz
+  RCC->PLLCFGR = RCC_PLLCFGR_PLLSRC_HSE | (3u << RCC_PLLCFGR_PLLM_Pos)
+               | (80u << RCC_PLLCFGR_PLLN_Pos) | (2u << RCC_PLLCFGR_PLLPDIV_Pos) ;
+  RCC->CR |= RCC_CR_PLLON ;
+  waitClockReady (RCC->CR, RCC_CR_PLLRDY, 2) ;
+  RCC->PLLCFGR |= RCC_PLLCFGR_PLLREN ;
 
-  //--- CPU / AHB / APB bus clocks, all /1 -> 160 MHz
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK
-                               | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2 ;
-  RCC_ClkInitStruct.SYSCLKSource   = RCC_SYSCLKSOURCE_PLLCLK ;
-  RCC_ClkInitStruct.AHBCLKDivider  = RCC_SYSCLK_DIV1 ;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1 ;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1 ;
-  if (HAL_RCC_ClockConfig (&RCC_ClkInitStruct, FLASH_LATENCY_4) != HAL_OK) {
-    Error_Handler () ;
-  }
+  //--- 4 wait states before raising the clock
+  FLASH->ACR = (FLASH->ACR & ~FLASH_ACR_LATENCY) | FLASH_ACR_LATENCY_4WS ;
+  while ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_4WS) { }
+
+  //--- Switch to the PLL through AHB /2 (no step above 80 MHz), then AHB /1.
+  //    APB1 and APB2 stay /1 (their reset value).
+  RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_HPRE) | RCC_CFGR_HPRE_DIV2 ;
+  RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL ;
+  while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) { }
+  for (volatile int i = 0 ; i < 20 ; i++) { }   // >= 1 us at 80 MHz HCLK
+  RCC->CFGR &= ~RCC_CFGR_HPRE ;
+
+  SystemCoreClockUpdate () ;
+  HAL_InitTick (uwTickPrio) ;
 
   //--- HSI48 trimmed against USB SOF via CRS, for USB reliability without a crystal on HSI48
-  __HAL_RCC_CRS_CLK_ENABLE () ;
-  pInit.Prescaler          = RCC_CRS_SYNC_DIV1 ;
-  pInit.Source             = RCC_CRS_SYNC_SOURCE_USB ;
-  pInit.Polarity           = RCC_CRS_SYNC_POLARITY_RISING ;
-  pInit.ReloadValue        = __HAL_RCC_CRS_RELOADVALUE_CALCULATE (48000000, 1000) ;
-  pInit.ErrorLimitValue    = 34 ;
-  pInit.HSI48CalibrationValue = 32 ;
-  HAL_RCCEx_CRSConfig (&pInit) ;
+  RCC->APB1ENR1 |= RCC_APB1ENR1_CRSEN ;
+  (void) RCC->APB1ENR1 ;
+  CRS->CFGR = CRS_CFGR_SYNCSRC_1                          // USB SOF, /1, rising edge
+            | ((48000000u / 1000u) - 1u)                  // RELOAD
+            | (34u << CRS_CFGR_FELIM_Pos) ;
+  CRS->CR = (CRS->CR & ~CRS_CR_TRIM) | (32u << CRS_CR_TRIM_Pos) ;
+  CRS->CR |= CRS_CR_AUTOTRIMEN | CRS_CR_CEN ;
 }
 
 //------------------------------------------------------------------------------

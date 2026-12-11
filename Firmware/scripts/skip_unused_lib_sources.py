@@ -12,6 +12,11 @@
 # global `Wire` object otherwise keeps ~4.5 KB of I2C code. Wire's headers
 # stay available (SimpleFOC.h includes Wire.h); only its code goes, so using
 # Wire on such a board fails at link time rather than silently.
+#
+# Boards with inline current sensing (custom_no_lowside = yes) leave out
+# SimpleFOC's STM32G4 low-side current sense code: it defines the ADC1_2
+# interrupt handler, which is always linked and keeps ST's ADC interrupt
+# HAL in the image although nothing enables the interrupt.
 Import("env")
 
 
@@ -29,3 +34,6 @@ if env.GetProjectOption("custom_no_i2c", "no").strip().lower() in ("yes", "true"
         "*/SimpleFOCDrivers/src/settings/i2c/*",
     ):
         env.AddBuildMiddleware(skip, pattern)
+
+if env.GetProjectOption("custom_no_lowside", "no").strip().lower() in ("yes", "true", "1"):
+    env.AddBuildMiddleware(skip, "*/src/current_sense/hardware_specific/stm32/stm32g4/*")  # Simple FOC

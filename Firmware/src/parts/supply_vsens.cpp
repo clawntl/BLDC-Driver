@@ -3,14 +3,16 @@
 //
 // V_SENS is on ADC1 together with the SOA/SOB/SOC current-sense pins, so it is
 // read in two different ways:
-//  - before the current sense has been initialised: analogRead() (it
-//    initialises and de-initialises ADC1 for every read, which is fine while
-//    nothing else uses ADC1);
+//  - before the current sense has been initialised: a burst of conversions
+//    through ADC1's registers (readBurst(): power up, calibrate, convert,
+//    then reset ADC1/2 and stop its clock, which leaves the ADC as the
+//    current sense expects to find it). Not analogRead(): that pulls in ~2.7
+//    KB of ADC HAL code nothing else needs, and calibrates on every call;
 //  - afterwards: a software-triggered REGULAR conversion on ADC1. The current
 //    sense uses INJECTED conversions triggered by the PWM timer, which have
 //    priority and simply interrupt a regular conversion, so the two coexist.
-//    analogRead() must never be used again from that point: it would
-//    HAL_ADC_DeInit() ADC1 and silently break current sensing. That is why
+//    readBurst() must never be used again from that point: it would reset
+//    ADC1 and silently break current sensing. That is why
 //    readSupplyVoltage() returns false once supplyCurrentSenseStarted() has
 //    been called.
 //
@@ -50,14 +52,65 @@ float rawToVolts(float raw) {
     return raw * (VSENS_ADC_REF_V / 4095.0f) * VSENS_DIVIDER_RATIO * VSENS_CALIBRATION;
 }
 
-// Averaged analogRead(). Only valid before the current sense starts.
-float readAveraged(uint16_t samples) {
+// ADC1 channel of V_SENS (0 = not an ADC1 pin). Also puts the pin in analog mode.
+uint32_t vsensChannel() {
+    const PinName pin = digitalPinToPinName(V_SENS);
+    const uint32_t function = pinmap_function(pin, PinMap_ADC);
+    if (function == (uint32_t)NC || pinmap_peripheral(pin, PinMap_ADC) != (void *)ADC1) return 0;
+    pinmap_pinout(pin, PinMap_ADC);
+    return STM_PIN_CHANNEL(function);
+}
+
+// Busy-waits for `bit` in `reg` to read `set`, for at most ~1 ms.
+bool waitBit(volatile uint32_t &reg, uint32_t bit, bool set) {
+    const uint32_t t0 = micros();
+    while (((reg & bit) != 0) != set) {
+        if (micros() - t0 > 1000) return false;
+    }
+    return true;
+}
+
+// Average of `samples` conversions of V_SENS through ADC1's registers. Only
+// valid before the current sense starts: ADC1/2 are reset afterwards.
+float readBurst(uint16_t samples) {
+    static uint32_t channel = vsensChannel();
+    if (channel == 0) return 0.0f;
     if (samples == 0) samples = 1;
-    analogReadResolution(12);
-    analogRead(V_SENS);   // discard first conversion after (re)configuring the pin
+
+    RCC->AHB2ENR |= RCC_AHB2ENR_ADC12EN;
+    (void)RCC->AHB2ENR;
+    ADC12_COMMON->CCR = (ADC12_COMMON->CCR & ~ADC_CCR_CKMODE) | ADC_CCR_CKMODE; // HCLK / 4 = 40 MHz
+    ADC1->CR = ADC_CR_ADVREGEN;            // out of deep power-down, regulator on
+    delayMicroseconds(25);                 // regulator start-up (20 us)
+    ADC1->CR = ADC_CR_ADVREGEN | ADC_CR_ADCAL; // single-ended calibration
     uint32_t sum = 0;
-    for (uint16_t i = 0; i < samples; i++) sum += analogRead(V_SENS);
-    return rawToVolts(sum / (float)samples);
+    bool ok = waitBit(ADC1->CR, ADC_CR_ADCAL, false);
+    if (ok) {
+        delayMicroseconds(1);              // >= 4 ADC clocks before ADEN
+        ADC1->ISR = ADC_ISR_ADRDY;
+        ADC1->CR = ADC_CR_ADVREGEN | ADC_CR_ADEN;
+        ok = waitBit(ADC1->ISR, ADC_ISR_ADRDY, true);
+    }
+    if (ok) {
+        // 247.5-cycle sample time (the ~9 kohm divider has no capacitor),
+        // one conversion per start, software-triggered (CFGR reset value).
+        volatile uint32_t &smpr = channel < 10 ? ADC1->SMPR1 : ADC1->SMPR2;
+        const uint32_t shift = 3 * (channel % 10);
+        smpr = (smpr & ~(7u << shift)) | (7u << shift);
+        ADC1->SQR1 = channel << ADC_SQR1_SQ1_Pos;
+        for (int32_t i = -1; i < (int32_t)samples && ok; i++) { // the first one is discarded
+            ADC1->ISR = ADC_ISR_EOC;
+            ADC1->CR = ADC_CR_ADVREGEN | ADC_CR_ADEN | ADC_CR_ADSTART;
+            ok = waitBit(ADC1->ISR, ADC_ISR_EOC, true);
+            const uint32_t raw = ADC1->DR;
+            if (i >= 0) sum += raw;
+        }
+    }
+    // Back to the reset state, as analogRead()'s HAL_ADC_DeInit left it.
+    RCC->AHB2RSTR |= RCC_AHB2RSTR_ADC12RST;
+    RCC->AHB2RSTR &= ~RCC_AHB2RSTR_ADC12RST;
+    RCC->AHB2ENR &= ~RCC_AHB2ENR_ADC12EN;
+    return ok ? rawToVolts(sum / (float)samples) : 0.0f;
 }
 
 void addSample(float v) {
@@ -159,8 +212,8 @@ void supplyBegin() {
 }
 
 bool readSupplyVoltage(float &volts) {
-    if (useRegular) return false; // analogRead() would break the current sense
-    volts = readAveraged(64);
+    if (useRegular) return false; // readBurst() would break the current sense
+    volts = readBurst(64);
     return true;
 }
 
@@ -183,8 +236,8 @@ void updateSupplyMonitor() {
     }
     if (now - lastSampleMs < SAMPLE_INTERVAL_MS) return;
     lastSampleMs = now;
-    // Short burst: analogRead() takes ~10 us each at the long sample time.
-    addSample(readAveraged(4));
+    // Short burst: ~6.5 us per conversion, ~40 us of power-up and calibration.
+    addSample(readBurst(4));
 }
 
 float supplyVoltageNow() { return haveValue ? filtered : 0.0f; }
