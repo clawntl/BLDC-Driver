@@ -30,3 +30,7 @@ void pollCAN();
 void discardPendingCAN();
 
 bool canBusOff();
+
+// "classic CAN", "CAN FD" or "CAN FD + bit-rate switch": the format this node
+// sends in (the format of the host's last frame to it).
+const char *canTxFormat();
