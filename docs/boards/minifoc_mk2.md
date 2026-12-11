@@ -93,7 +93,7 @@ As on BLDC-Driver, the firmware drives both SPI1 chip selects high before any SP
 
 The firmware is the same as on every other board; only [`board_config.h`](../../Firmware/boards/minifoc_mk2/board_config.h) differs. What that means on MiniFOC:
 
-- **Current sense:** SimpleFOC `InlineCurrentSense` with the 3 mΩ shunts and 50 V/V INA241A3 amplifiers. Offsets are calibrated with the power stage off; expect about 1.65 V at zero current (`cs` in `motor_test`).
+- **Current sense:** SimpleFOC `InlineCurrentSense` with the 3 mΩ shunts and 50 V/V INA241A3 amplifiers. Offsets are calibrated with the power stage off; expect about 1.65 V at zero current (`cs` in `motor_test`). The firmware replaces SimpleFOC's `analogRead()` for these reads with direct ADC1 conversions (set up once, 12-bit, ~1.5 µs each instead of ~150 µs): the FOC loop runs at about 15 kHz instead of 2 kHz, and the three phases are read close together, so the q/d split is right at speed.
 - **Supply:** the INA226 provides the supply voltage, both at boot (PWM scaling) and every 100 ms for the CAN heartbeat. It averages in hardware, so there is no software filter. It also measures input current, which the board reports in the heartbeat (`CAP_MEASURES_INPUT_CURRENT`) and on the `config` console command.
 - **DRV8316 buck:** switched off, because 5 V comes from the AP63205.
 - **CAN transceiver:** powered from PC13, which the firmware drives high at boot and low just before a software reset, so a reset doesn't land in the DFU bootloader.
