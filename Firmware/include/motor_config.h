@@ -1,8 +1,17 @@
 #pragma once
 
-// Motor construction parameter: number of pole pairs (magnet pole pairs on
-// the rotor). See the motor's datasheet or count magnets and divide by 2.
+// The motor: defaults for a board that has none in its settings (an iFlight
+// GM3506 gimbal motor). Each board keeps its own values in its settings,
+// measured by `motor id` (src/motor_id.h) or set with `set pp|r|l|kv|ilimit`;
+// see docs/firmware.md#motor-firmware-111 and docs/motors.md.
+// Pole pairs: magnet pole pairs on the rotor (count magnets, divide by 2).
 #define MOTOR_POLE_PAIRS 11
+#define MOTOR_POLE_PAIRS_MAX 60
+// Phase resistance, per phase (GM3506; its datasheet's 5.6 is line to line).
+#define MOTOR_PHASE_RESISTANCE 2.8f    // ohm
+// Phase inductance and Kv: 0 = not measured (nothing needs them by default).
+#define MOTOR_PHASE_INDUCTANCE 0.0f    // H
+#define MOTOR_KV               0.0f    // rpm/V, SimpleFOC's convention (see docs)
 
 // Motor and control settings. Board hardware (pins, sensors, current sense,
 // supply sensing) is in boards/<name>/board_config.h, see docs/firmware.md#boards.
@@ -69,8 +78,11 @@
 #define RGB_LED_BRIGHTNESS          40
 #define RGB_LED_UPDATE_MS           20
 
-// Motor phase current limit, in Amps.
+// Motor phase current limit, in Amps (default; `set ilimit`). The most it
+// can be set to is 90 % of the current sense range (2.75 A on the
+// BLDC-Driver v0.2, 11 A on the MiniFOC Mk2), at most MOTOR_CURRENT_LIMIT_MAX.
 #define MOTOR_CURRENT_LIMIT 2.0f
+#define MOTOR_CURRENT_LIMIT_MAX 8.0f   // the DRV8316's peak rating
 
 // Current (torque) loop: the q and d axis PI controllers and the filter on
 // the measured currents. These are the defaults; each board keeps its own
@@ -116,16 +128,26 @@
 // "Slots only" compensation (cogComp 2) leaves out harmonics 1..this.
 #define COG_LOW_HARMONICS      3
 // Compensation: the table is read ahead of the rotor by the current loop's
-// response time, (MOTOR_PHASE_RESISTANCE + P) / I (1.9 ms with P 3, I 3000),
+// response time, (phase resistance + P) / I (1.9 ms with P 3, I 3000),
 // and fades out between these shaft speeds (at 15 rad/s the 48-per-turn
 // component comes round 115 times a second, more than the current loop can
 // follow).
-#define MOTOR_PHASE_RESISTANCE 2.8f    // ohm per phase (GM3506; its datasheet's 5.6 is line-to-line)
 #define COG_FADE_START         6.0f    // rad/s
 #define COG_FADE_END           15.0f   // rad/s
 
-// Voltage applied during sensor alignment at startup, in Volts.
+// Voltage applied during sensor alignment at startup, in Volts: at most
+// this, and at most the phase resistance x MOTOR_ALIGN_CURRENT (so a
+// low-resistance motor doesn't get tens of amps).
 #define MOTOR_VOLTAGE_SENSOR_ALIGN 3.0f
+#define MOTOR_ALIGN_CURRENT        1.2f   // A
+
+// Motor identification (`motor id`, src/motor_id.h): the largest current
+// it uses (also at most half the current limit), how fast it turns the
+// rotor, and the current loop it suggests: P = L / tau, I = R / tau.
+#define MOTOR_ID_CURRENT      1.0f    // A
+#define MOTOR_ID_SPEED_LOW    10.0f   // rad/s, Kv measured between these speeds
+#define MOTOR_ID_SPEED_HIGH   25.0f   // rad/s
+#define CURRENT_LOOP_AUTO_TAU 0.002f  // s
 
 // How often the shaft velocity is broadcast over CAN, in microseconds.
 #define SHAFT_VELOCITY_TELEMETRY_INTERVAL_US 10'000

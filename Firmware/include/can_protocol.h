@@ -34,12 +34,14 @@
 //     (CMD_GET_BOARD_INFO pages 6-7);
 // 8 = battery type and cell count (PARAM_BATTERY_*), the STATUS_FLAG_BATTERY_*
 //     heartbeat flags and ERR_BATTERY_LOW;
-// 9 = CAN FD: the driver answers in the format the host uses (CAP_CAN_FD).
-#define CAN_PROTOCOL_VERSION 9
+// 9 = CAN FD: the driver answers in the format the host uses (CAP_CAN_FD);
+// 10 = the motor: identification (CMD_MOTOR_ID) and its parameters
+//     (PARAM_POLE_PAIRS .. PARAM_CURRENT_LIMIT).
+#define CAN_PROTOCOL_VERSION 10
 
 // Firmware version, reported by CMD_GET_INFO and the serial `config` command.
 #define FIRMWARE_VERSION_MAJOR 1
-#define FIRMWARE_VERSION_MINOR 10
+#define FIRMWARE_VERSION_MINOR 11
 #define FIRMWARE_VERSION_PATCH 0
 
 // Scale of the d current in CMD_SHAFT_VELOCITY: 16 mA per count, +-2.03 A.
@@ -165,6 +167,19 @@ enum CAN_CMD : uint8_t {
     // is switched by PARAM_COG_COMP.
     CMD_COGGING = 0x29,
 
+    // Motor identification (protocol 10): [0x2A][MID_*] ->
+    //   [0x2A][op][status][MotorIdStep][progress % (while running / done)
+    //    or MotorIdFailure (step MID_STEP_FAILED)]
+    // MID_START measures the motor's resistance, inductance, pole pairs and
+    // Kv (~20 s; the motor must be free to turn, it spins up to 25 rad/s).
+    // FOC must not have been started since boot (else CONFIG_ERR_BUSY:
+    // reboot first). Poll MID_STATUS; the results are then in the pending
+    // settings (PARAM_POLE_PAIRS .. PARAM_MOTOR_KV) with the current loop
+    // worked out from R and L (PARAM_CURRENT_P / _I), and CMD_SAVE keeps
+    // them. A changed motor also clears the stored alignment and the
+    // anti-cogging table (pending). CMD_START_FOC is refused while it runs.
+    CMD_MOTOR_ID = 0x2A,
+
     // Driver -> host: [0xFE][command byte][CONFIG_ERR_UNKNOWN]: command not
     // understood (e.g. a newer host talking to this firmware).
     CMD_NACK = 0xFE,
@@ -186,6 +201,17 @@ enum ConfigParam : uint8_t {
     // Battery (protocol 8): apply at once and are kept by CMD_SAVE, like tuning.
     PARAM_BATTERY_CELLS = 0x24, // cells in series: 0 = not set (no battery checks), BATTERY_CELLS_MIN..MAX
     PARAM_BATTERY_TYPE  = 0x25, // BatteryType
+    // The motor (protocol 10): kept by CMD_SAVE, read and set as pending
+    // values. Pole pairs are used from the next CMD_START_FOC (a change
+    // clears the stored alignment and the anti-cogging table); the current
+    // limit applies at once; R, L and Kv set nothing by themselves (they
+    // feed the alignment voltage and anti-cogging, and the current loop
+    // that MID_START works out).
+    PARAM_POLE_PAIRS       = 0x26, // 1-60
+    PARAM_PHASE_RESISTANCE = 0x27, // ohm per phase, 0.01-100
+    PARAM_PHASE_INDUCTANCE = 0x28, // H per phase, 0-0.1 (0 = not measured)
+    PARAM_MOTOR_KV         = 0x29, // rpm/V (SimpleFOC's convention), 0-10000 (0 = not measured)
+    PARAM_CURRENT_LIMIT    = 0x2A, // A, 0.05 up to 90 % of the board's current sense range (max 8)
     // Read-only (CMD_GET_PARAM; CMD_SET_PARAM answers CONFIG_ERR_UNKNOWN).
     PARAM_FOC_LOOP_HZ = 0x30, // FOC loop rate while running, Hz (0 = not running)
 };
@@ -217,6 +243,37 @@ enum ConfigStatus : uint8_t {
     CONFIG_ERR_NOT_ALIGNED  = 3, // CAL_STORE without a fresh alignment this boot
     CONFIG_ERR_FLASH        = 4, // the firmware image overlaps the settings page
     CONFIG_ERR_NOT_RUNNING  = 5, // needs FOC running (CMD_COGGING calibrate / refine)
+    CONFIG_ERR_BUSY         = 6, // MID_START: FOC started since boot, or identification running
+};
+
+// CMD_MOTOR_ID operations, steps and failures (MotorId:: in motor_id.h).
+enum MotorIdOp : uint8_t {
+    MID_STATUS = 0,
+    MID_START  = 1,
+    MID_ABORT  = 2,
+};
+
+enum MotorIdStep : uint8_t {
+    MID_STEP_IDLE        = 0, // not run since boot
+    MID_STEP_RESISTANCE  = 1,
+    MID_STEP_INDUCTANCE  = 2,
+    MID_STEP_POLE_PAIRS  = 3,
+    MID_STEP_KV          = 4,
+    MID_STEP_DONE        = 5, // results in the pending settings
+    MID_STEP_FAILED      = 6, // MotorIdFailure in byte 4
+};
+
+enum MotorIdFailure : uint8_t {
+    MID_FAIL_NONE         = 0,
+    MID_FAIL_BUSY         = 1, // FOC started since boot
+    MID_FAIL_START        = 2, // power stage / current sense start failed, or battery low
+    MID_FAIL_NO_CURRENT   = 3, // motor not connected?
+    MID_FAIL_BAD_READING  = 4, // inconsistent currents: current sense?
+    MID_FAIL_NO_MOVEMENT  = 5, // rotor blocked, or encoder fault
+    MID_FAIL_SLIPPED      = 6, // rotor didn't follow the field (load?)
+    MID_FAIL_NO_SPEED     = 7, // test speed not reached within the voltage limit
+    MID_FAIL_OVERCURRENT  = 8, // over 1.5 x the current limit
+    MID_FAIL_ABORTED      = 9, // MID_ABORT, `motor abort`
 };
 
 // CMD_COGGING operations.

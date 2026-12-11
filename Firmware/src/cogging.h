@@ -37,7 +37,7 @@ class Stream;
 // harmonics 1..COG_LOW_HARMONICS per turn (on e4a7d0 the 2-per-turn part made
 // the standing robot wander; it probably depends on the bearing load, which
 // differs between lying down and standing). The table is read ahead of the rotor by
-// the current loop's response time, (MOTOR_PHASE_RESISTANCE + P) / I, and its effect
+// the current loop's response time, (phase resistance + P) / I, and its effect
 // fades out between COG_FADE_START and COG_FADE_END rad/s: above that the
 // cogging is too fast for the current loop to follow anyway, and the
 // wheel's inertia smooths it out.

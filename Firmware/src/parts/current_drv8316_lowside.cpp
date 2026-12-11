@@ -86,6 +86,8 @@ CheckedLowsideCurrentSense current_sense(CURRENT_SENSE_MV_PER_A, SO_A, SO_B, SO_
 
 CurrentSense &boardCurrentSense() { return current_sense; }
 const char *currentSenseName() { return "DRV8316 low-side CSA"; }
+// CSA output centred on VREF / 2 = 1.65 V.
+float currentSenseRangeA() { return 1.65f / (CURRENT_SENSE_MV_PER_A / 1000.0f); }
 // Low-side sampling is synchronised to the PWM, so offsets are calibrated
 // with the PWM running (motor enabled at 0 V).
 bool currentSenseCalibratesWithPwm() { return true; }

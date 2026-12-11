@@ -18,6 +18,7 @@
 #include "cogging.h"
 #include "battery.h"
 #include "rgb_status.h"
+#include "motor_id.h"
 #include "parse_float.h"
 
 static bool settingsEqual(const BoardSettings &a, const BoardSettings &b) {
@@ -28,7 +29,9 @@ static bool settingsEqual(const BoardSettings &a, const BoardSettings &b) {
             || (a.sensorDirection == b.sensorDirection && a.zeroElectricAngle == b.zeroElectricAngle))
         && a.currentP == b.currentP && a.currentI == b.currentI && a.currentTf == b.currentTf
         && a.cogComp == b.cogComp
-        && a.batteryCells == b.batteryCells && a.batteryType == b.batteryType;
+        && a.batteryCells == b.batteryCells && a.batteryType == b.batteryType
+        && a.polePairs == b.polePairs && a.phaseResistance == b.phaseResistance
+        && a.phaseInductance == b.phaseInductance && a.kv == b.kv && a.currentLimit == b.currentLimit;
 }
 
 static void printSettings(const char *label, const BoardSettings &s) {
@@ -62,6 +65,18 @@ static void printSettings(const char *label, const BoardSettings &s) {
     } else {
         Serial.println("not set");
     }
+    Serial.print("         motor ");
+    Serial.print(s.polePairs);
+    Serial.print(" pole pairs, ");
+    Serial.print(s.phaseResistance, 3);
+    Serial.print(" ohm, ");
+    if (s.phaseInductance > 0) { Serial.print(s.phaseInductance * 1e3f, 3); Serial.print(" mH, "); }
+    else Serial.print("L not measured, ");
+    if (s.kv > 0) { Serial.print(s.kv, 1); Serial.print(" rpm/V, "); }
+    else Serial.print("Kv not measured, ");
+    Serial.print("current limit ");
+    Serial.print(s.currentLimit, 2);
+    Serial.println(" A");
 }
 
 static void printCurrentLoop() {
@@ -213,10 +228,15 @@ static void printHelp() {
     Serial.println("  set cells 2-5|off       battery cells in series (off = no battery checks)");
     Serial.println("  set battery lipo|lihv|liion  battery type (cells and type apply at once; `save` keeps them)");
     Serial.println("  battery                 battery state and its thresholds");
+    Serial.println("  set pp <n>              motor pole pairs (a change forgets the alignment and anti-cogging)");
+    Serial.println("  set r <ohm> | l <mH> | kv <rpm/V>  motor phase resistance / inductance / Kv");
+    Serial.println("  set ilimit <A>          current limit (applies at once)");
+    Serial.println("  motor [id|abort]        motor identification: R, L, pole pairs, Kv (FOC not started, wheel free, ~20 s)");
     Serial.println("  led test                RGB LEDs: each colour in turn (boards with RGB LEDs)");
     Serial.println("  led <r> <g> <b> | auto  RGB LEDs: hold a colour (0-255) / show the status again");
     Serial.println("  cur                     show the current loop in use and the FOC loop rate");
     Serial.println("  cur defaults            current loop back to the defaults (applies at once)");
+    Serial.println("  cur auto                current loop from the motor's R and L (applies at once)");
     Serial.println("  cal store               keep this boot's FOC alignment (FOC must be running)");
     Serial.println("  cal clear               forget the stored alignment");
     Serial.println("  cog [on|slots|off]      anti-cogging status / compensation (applies at once)");
@@ -250,7 +270,7 @@ static void cmdSet(char *args) {
     char *key = nextToken(args, " ");
     char *val = nextToken(nullptr, " ");
     if (!key || !val) {
-        Serial.println("usage: set node 1-15 | side left|right | invert on|off | curp|curi|curtf <value> | cells 2-5|off | battery lipo|lihv|liion");
+        Serial.println("usage: set node|side|invert|curp|curi|curtf|cells|battery|pp|r|l|kv|ilimit <value> (see `help`)");
         return;
     }
     BoardSettings &p = pendingSettings();
@@ -292,6 +312,25 @@ static void cmdSet(char *args) {
         Serial.println("Applied now; type `save` to keep it (or `revert`).");
         return;
     }
+    // The motor (pending; the current limit also applies at once, R at once for anti-cogging).
+    if (!strcasecmp(key, "r") || !strcasecmp(key, "l") || !strcasecmp(key, "kv") || !strcasecmp(key, "ilimit")) {
+        char *end = nullptr;
+        const float v = parseFloat(val, &end);
+        if (end == val || *end) { Serial.println("not a number"); return; }
+        bool ok;
+        if (!strcasecmp(key, "r"))       { ok = validResistance(v);        if (ok) p.phaseResistance = v; }
+        else if (!strcasecmp(key, "l"))  { ok = validInductance(v / 1e3f); if (ok) p.phaseInductance = v / 1e3f; }
+        else if (!strcasecmp(key, "kv")) { ok = validKv(v);                if (ok) p.kv = v; }
+        else {
+            ok = validCurrentLimit(v);
+            if (ok) p.currentLimit = v;
+            else { Serial.print("ilimit must be 0.05-"); Serial.print(currentLimitMax(), 2); Serial.println(" A on this board"); return; }
+        }
+        if (!ok) { Serial.println("out of range: r 0.01-100 ohm, l 0-100 mH, kv 0-10000 rpm/V"); return; }
+        printSettings("Pending: ", p);
+        Serial.println("Type `save` to keep it (or `revert`).");
+        return;
+    }
     if (!strcasecmp(key, "node")) {
         const int id = atoi(val);
         if (!validNodeId(id)) { Serial.println("node must be 1-15"); return; }
@@ -302,6 +341,10 @@ static void cmdSet(char *args) {
         else { Serial.println("side must be left or right"); return; }
     } else if (!strcasecmp(key, "invert")) {
         if (!parseOnOff(val, p.invertDirection)) { Serial.println("invert must be on or off"); return; }
+    } else if (!strcasecmp(key, "pp")) {
+        const int n = atoi(val);
+        if (!validPolePairs(n)) { Serial.print("pp must be 1-"); Serial.println(MOTOR_POLE_PAIRS_MAX); return; }
+        if (setPolePairs(p, (uint8_t)n)) Serial.println("Pole pairs changed: alignment and anti-cogging table cleared.");
     } else {
         Serial.print("unknown setting: ");
         Serial.println(key);
@@ -396,6 +439,15 @@ static void handleLine(char *line) {
     else if (!strcasecmp(line, "cal"))    cmdCal(args);
     else if (!strcasecmp(line, "cog"))    cmdCog(args);
     else if (!strcasecmp(line, "battery")) Battery::printStatus(Serial);
+    else if (!strcasecmp(line, "motor")) {
+        if (!*args) MotorId::printStatus(Serial);
+        else if (!strcasecmp(args, "abort")) MotorId::abort();
+        else if (!strcasecmp(args, "id")) {
+            if (!MotorId::kBuilt) MotorId::printStatus(Serial); // "not in this build"
+            else if (!MotorId::start()) Serial.println("Can't start: FOC has been started since boot (`reboot` first), or it is already running.");
+        }
+        else Serial.println("usage: motor | motor id | motor abort");
+    }
     else if (!strcasecmp(line, "led")) {
         // No sscanf(): it pulls in newlib's stdio (~3 KB), see nextToken().
         long c[3] = { -1, -1, -1 };
@@ -426,8 +478,16 @@ static void handleLine(char *line) {
             p.currentTf = CURRENT_LOOP_TF_DEFAULT;
             applyCurrentLoopSettings(p);
             Serial.println("Current loop back to the defaults (applied; `save` to keep).");
+        } else if (!strcasecmp(args, "auto")) {
+            BoardSettings &p = pendingSettings();
+            if (!autoCurrentLoop(p, p.currentP, p.currentI)) {
+                Serial.println("Needs the motor's inductance: `motor id` or `set l <mH>`.");
+                return;
+            }
+            applyCurrentLoopSettings(p);
+            Serial.println("Current loop from R and L (applied; `save` to keep).");
         } else if (*args) {
-            Serial.println("usage: cur  |  cur defaults");
+            Serial.println("usage: cur  |  cur defaults  |  cur auto");
             return;
         }
         printCurrentLoop();

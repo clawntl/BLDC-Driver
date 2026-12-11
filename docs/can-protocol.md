@@ -17,6 +17,7 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 | 7 | 1.7 | Anti-cogging: `CMD_COGGING`, `PARAM_COG_COMP`; the board's serial number (`CMD_GET_BOARD_INFO` pages 6–7) |
 | 8 | 1.8 | Battery type and cell count (`PARAM_BATTERY_CELLS`, `PARAM_BATTERY_TYPE`); battery flags in the heartbeat (status flag bits 4–6); `ERR_BATTERY_LOW` |
 | 9 | 1.9 | CAN FD: the board answers in the format the host uses, up to FD with bit-rate switch at 5 Mbit/s (`CAP_CAN_FD`) |
+| 10 | 1.11 | The motor: identification (`CMD_MOTOR_ID`) and its parameters (`PARAM_POLE_PAIRS` … `PARAM_CURRENT_LIMIT`) |
 
 ## Basics
 
@@ -95,6 +96,7 @@ These are sent on the board's command ID (`0x021` or `0x022`). The reply comes b
 | `0x27` | `CMD_GET_BOARD_INFO` (protocol 4) | `[0x27][page]` | see [Board description](#board-description-cmd_get_board_info-protocol-4) |
 | `0x28` | `CMD_GET_PARAM` (protocol 5) | `[0x28][param]` | `[0x28][param][status][float value]`: saved parameters read the pending value, the others the value in use |
 | `0x29` | `CMD_COGGING` (protocol 7) | `[0x29][op]` | see [Anti-cogging](#anti-cogging-cmd_cogging-protocol-7) |
+| `0x2A` | `CMD_MOTOR_ID` (protocol 10) | `[0x2A][op]` | see [Motor identification](#motor-identification-cmd_motor_id-protocol-10) |
 | | any other | | `[0xFE][command][1]` (`CMD_NACK`: not understood) |
 
 **Parameters (`CMD_SET_PARAM`, `CMD_GET_PARAM`):**
@@ -110,13 +112,20 @@ These are sent on the board's command ID (`0x021` or `0x022`). The reply comes b
 | `0x23` | `PARAM_COG_COMP` | 0 off (default), 1 on, 2 slots only | Tuning (protocol 7): anti-cogging compensation |
 | `0x24` | `PARAM_BATTERY_CELLS` | 0 = not set (default, no battery checks), 2–5 | Tuning (protocol 8): cells in series. See [Battery](#battery-status-flag-bits-46-protocol-8) |
 | `0x25` | `PARAM_BATTERY_TYPE` | 0 LiPo (default), 1 LiHV, 2 Li-Ion | Tuning (protocol 8): battery type |
+| `0x26` | `PARAM_POLE_PAIRS` | 1–60 (default 11) | Motor (protocol 10): used from the next `CMD_START_FOC`. A change clears the stored alignment and the anti-cogging table |
+| `0x27` | `PARAM_PHASE_RESISTANCE` | 0.01–100 Ω per phase (default 2.8) | Motor |
+| `0x28` | `PARAM_PHASE_INDUCTANCE` | 0–0.1 H per phase (default 0 = not measured) | Motor |
+| `0x29` | `PARAM_MOTOR_KV` | 0–10 000 rpm/V (default 0 = not measured) | Motor: SimpleFOC's Kv convention |
+| `0x2A` | `PARAM_CURRENT_LIMIT` | 0.05 A up to 90 % of the board's current sense range, at most 8 A (default 2) | Motor: applies at once (current commands are clamped to it) |
 | `0x30` | `PARAM_FOC_LOOP_HZ` | read only | FOC loop rate while running, Hz (0 = not running). `CMD_SET_PARAM` answers status 1 |
+
+**Motor** parameters are pending like saved ones (`CMD_GET_PARAM` reads the pending value, `CMD_SAVE` keeps them, `CMD_REVERT` discards them), but don't wait for the reboot: the pole pairs are used from the next start and the current limit at once. See [Motor](firmware.md#motor-firmware-111).
 
 **Tuning** parameters apply at once (also while the motor runs) **and** change the pending settings: `CMD_SAVE` keeps them, `CMD_REVERT` goes back to the saved values. See [Current loop](firmware.md#current-loop) and [Battery](firmware.md#battery-firmware-18).
 
 Saved parameters and `CMD_CALIBRATION` change the **pending** settings, exactly like the serial console's `set` and `cal`. They take effect after `CMD_SAVE`. `CMD_CALIBRATION` store needs FOC to be running (it keeps this boot's alignment); clear makes the next start run the sensor alignment.
 
-**Status byte:** 0 = OK, 1 = unknown command, parameter or operation, 2 = value out of range, 3 = no alignment to store (FOC not running), 4 = flash: the firmware image overlaps the settings page, 5 = needs FOC running (protocol 7).
+**Status byte:** 0 = OK, 1 = unknown command, parameter or operation, 2 = value out of range, 3 = no alignment to store (FOC not running), 4 = flash: the firmware image overlaps the settings page, 5 = needs FOC running (protocol 7), 6 = busy: FOC has been started since boot, or an identification is running (protocol 10).
 
 **Config flags (`CMD_GET_CONFIG`):** bit 0 = invert, bit 1 = an alignment is stored, bit 2 = stored sensor direction is CCW, bit 3 = unsaved changes (pending differs from active, or the anti-cogging table has been calibrated or cleared since the last save).
 
@@ -162,6 +171,23 @@ Reply to op 6: `[0x29][6][bin hi][bin lo][4 × int8 table counts, bins bin…bin
 Reply to op 7: `[0x29][7][status][A per table count, float big-endian][bins / 16]`; status 2 without a table. A bin's current is its count × the scale; bin *b* covers 360° × *b* / bins to 360° × (*b* + 1) / bins of the encoder's raw angle, and the values are in the motor's own direction (not affected by the invert setting).
 
 A current command above 50 mA aborts a calibration, so the host must send 0 A (or nothing) while it runs. A new table, and `COG_CLEAR`, are pending until `CMD_SAVE`; `CMD_REVERT` brings back the stored table.
+
+#### Motor identification (`CMD_MOTOR_ID`, protocol 10)
+
+Measures the motor's resistance, inductance, pole pairs and Kv (~20 s); see [Motor](firmware.md#motor-firmware-111). `[0x2A][op]`:
+
+| op | Name | Does |
+|---|---|---|
+| 0 | `MID_STATUS` | Nothing; reports the status below |
+| 1 | `MID_START` | Starts an identification. The motor must be free to turn: it is driven with up to 1 A and spins up to 25 rad/s. FOC must not have been started since boot (else status 6: send `CMD_REBOOT` first). The reply comes straight away; poll `MID_STATUS` |
+| 2 | `MID_ABORT` | Stops an identification |
+
+Reply: `[0x2A][op][status][step][progress % or failure]`.
+
+- **Step:** 0 = idle (not run since boot), 1 = resistance, 2 = inductance, 3 = pole pairs, 4 = Kv, 5 = done, 6 = failed.
+- **Byte 4:** progress 0–100 %; in step 6 the reason: 1 = FOC started since boot, 2 = power stage or current sense start failed, or the battery is low, 3 = no current (motor not connected?), 4 = inconsistent readings (current sense?), 5 = the encoder saw no movement (rotor blocked?), 6 = the rotor didn't follow the field evenly (load?), 7 = test speed not reached, 8 = over 1.5 × the current limit, 9 = aborted.
+
+When it is done, the results are in the pending settings: read them with `CMD_GET_PARAM` (`0x26`–`0x29`), and the current loop it set (`0x20`, `0x21`). `CMD_SAVE` keeps them. `CMD_GET_CONFIG` shows whether the stored alignment was cleared (another motor). `CMD_START_FOC` is refused (reply 0) while an identification runs. Current commands are ignored during it.
 
 ## Driver → host
 

@@ -429,7 +429,7 @@ float compensation(uint8_t mode) {
     // table where the rotor will be when the current has followed.
     // Lead = the current loop's response time, (R + P) / I.
     const float I = motor.PID_current_q.I;
-    const float lead = I > 0 ? min((MOTOR_PHASE_RESISTANCE + motor.PID_current_q.P) / I, 0.01f) : 0.0f;
+    const float lead = I > 0 ? min((pendingSettings().phaseResistance + motor.PID_current_q.P) / I, 0.01f) : 0.0f;
     const float raw = boardEncoder().getMechanicalAngle()
                     + (float)motor.sensor_direction * motor.shaft_velocity * lead;
     float v = lookup(raw);
