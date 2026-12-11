@@ -17,6 +17,7 @@
 #include "motor_control.h"
 #include "cogging.h"
 #include "battery.h"
+#include "rgb_status.h"
 #include "parse_float.h"
 
 static bool settingsEqual(const BoardSettings &a, const BoardSettings &b) {
@@ -212,6 +213,8 @@ static void printHelp() {
     Serial.println("  set cells 2-5|off       battery cells in series (off = no battery checks)");
     Serial.println("  set battery lipo|lihv|liion  battery type (cells and type apply at once; `save` keeps them)");
     Serial.println("  battery                 battery state and its thresholds");
+    Serial.println("  led test                RGB LEDs: each colour in turn (boards with RGB LEDs)");
+    Serial.println("  led <r> <g> <b> | auto  RGB LEDs: hold a colour (0-255) / show the status again");
     Serial.println("  cur                     show the current loop in use and the FOC loop rate");
     Serial.println("  cur defaults            current loop back to the defaults (applies at once)");
     Serial.println("  cal store               keep this boot's FOC alignment (FOC must be running)");
@@ -393,6 +396,21 @@ static void handleLine(char *line) {
     else if (!strcasecmp(line, "cal"))    cmdCal(args);
     else if (!strcasecmp(line, "cog"))    cmdCog(args);
     else if (!strcasecmp(line, "battery")) Battery::printStatus(Serial);
+    else if (!strcasecmp(line, "led")) {
+        // No sscanf(): it pulls in newlib's stdio (~3 KB), see nextToken().
+        long c[3] = { -1, -1, -1 };
+        bool ok = true;
+        for (int i = 0; i < 3 && ok; i++) {
+            char *a = nextToken(i == 0 ? args : nullptr, " ");
+            char *end = nullptr;
+            c[i] = a ? strtol(a, &end, 10) : -1;
+            ok = a && end != a && !*end && c[i] >= 0 && c[i] <= 255;
+        }
+        if (!strcasecmp(args, "test")) RgbStatus::startTest(Serial);
+        else if (!strcasecmp(args, "auto")) RgbStatus::hold(false, 0, 0, 0, Serial);
+        else if (ok && !nextToken(nullptr, " ")) RgbStatus::hold(true, c[0], c[1], c[2], Serial);
+        else Serial.println("usage: led test | led <r> <g> <b> (0-255) | led auto");
+    }
     else if (!strcasecmp(line, "save"))   cmdSave();
     else if (!strcasecmp(line, "revert")) {
         pendingSettings() = activeSettings();
