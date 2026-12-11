@@ -114,6 +114,9 @@ bool loadBoardSettings() {
         for (const OldLayout &o : OLD_LAYOUTS) {
             if (!recordIsValid(raw, o.version, o.storedSize)) continue;
             memcpy(static_cast<void *>(&s), raw + offsetof(StoredSettings, settings), o.settingsBytes);
+            // Up to 1.10 the type was LiPo unless changed, also with no cells
+            // set: that is "not set" now.
+            if (s.batteryCells == 0) s.batteryType = BATTERY_NOT_SET;
             found = true;
             break;
         }

@@ -48,10 +48,11 @@ struct BoardSettings {
     uint8_t cogComp = 0;
 
     // Battery (settings layout 4, firmware 1.8): cells in series (0 = not
-    // set: no battery checks) and BatteryType. Apply at once like the current
-    // loop; see battery.h.
+    // set) and BatteryType, the power source (a chemistry, a DC supply, or
+    // not set; checks only for a chemistry with the cells set). Apply at
+    // once like the current loop; see battery.h.
     uint8_t batteryCells = 0;
-    uint8_t batteryType  = BATTERY_LIPO;
+    uint8_t batteryType  = BATTERY_NOT_SET;
 
     // The motor (settings layout 5, firmware 1.11), measured by `motor id`
     // (motor_id.h) or set by hand. Pole pairs are used from the next FOC

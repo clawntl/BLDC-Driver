@@ -58,13 +58,11 @@ static void printSettings(const char *label, const BoardSettings &s) {
     Serial.print(" ms, anti-cogging ");
     Serial.println(s.cogComp == 2 ? "slots only" : s.cogComp ? "on" : "off");
     Serial.print("         battery ");
-    if (s.batteryCells) {
+    if (s.batteryCells && Battery::isChemistry(s.batteryType)) {
         Serial.print(s.batteryCells);
         Serial.print("S ");
-        Serial.println(Battery::chemistry(s.batteryType).name);
-    } else {
-        Serial.println("not set");
     }
+    Serial.println(Battery::typeLabel(s.batteryType));
     Serial.print("         motor ");
     Serial.print(s.polePairs);
     Serial.print(" pole pairs, ");
@@ -226,7 +224,8 @@ static void printHelp() {
     Serial.println("  set curtf <ms>          current filter time constant (default 0.53 ms)");
     Serial.println("                          (the current loop applies at once; `save` keeps it)");
     Serial.println("  set cells 2-5|off       battery cells in series (off = no battery checks)");
-    Serial.println("  set battery lipo|lihv|liion  battery type (cells and type apply at once; `save` keeps them)");
+    Serial.println("  set battery lipo|lihv|liion|dc|off  power source: a battery type, a DC supply or not set");
+    Serial.println("                          (no battery checks for dc / off; cells and type apply at once)");
     Serial.println("  battery                 battery state and its thresholds");
     Serial.println("  set pp <n>              motor pole pairs (a change forgets the alignment and anti-cogging)");
     Serial.println("  set r <ohm> | l <mH> | kv <rpm/V>  motor phase resistance / inductance / Kv");
@@ -304,7 +303,7 @@ static void cmdSet(char *args) {
             p.batteryCells = (uint8_t)n;
         } else {
             uint8_t t;
-            if (!Battery::typeFromKey(val, t)) { Serial.println("battery must be lipo, lihv or liion"); return; }
+            if (!Battery::typeFromKey(val, t)) { Serial.println("battery must be lipo, lihv, liion, dc (a DC supply: no battery checks) or off"); return; }
             p.batteryType = t;
         }
         Battery::update(); // so the state below already uses the new setting

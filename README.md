@@ -30,7 +30,7 @@ Each board page covers its features, pin mapping, connectors, jumpers and manufa
 - **Stored encoder alignment**, so FOC starts without turning the wheel.
 - **Motor identification**: measures an unknown motor's resistance, inductance, pole pairs and Kv, and sets the current loop to match. Each board keeps its own motor's values.
 - **Anti-cogging**: measures the motor's cogging once and cancels it.
-- **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack.
+- **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack. Off by default, and can be set to "DC supply" for boards powered from a DC rail.
 - **Safety**: command timeout, watchdog, DRV8316 fault reporting, CAN bus-off recovery.
 - A **bench-test firmware** (`motor_test`) that brings up a new board or motor step by step.
 

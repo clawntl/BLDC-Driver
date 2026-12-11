@@ -24,7 +24,8 @@ struct Chemistry {
 };
 
 enum class State : uint8_t {
-    NotSet,     // no cell count set: no checks
+    NotSet,     // no battery type, or no cell count: no checks
+    DcSupply,   // powered by a DC supply: no checks
     NoBattery,  // no reading, or far below an empty pack (USB power only)
     Ok,
     Low,        // below the safe cutoff
@@ -32,9 +33,13 @@ enum class State : uint8_t {
     Mismatch,   // above full charge: cell count or type wrong?
 };
 
-// The battery type's thresholds. An unknown type gives LiPo's.
+// The battery type's thresholds. Not a chemistry (DC, not set): LiPo's.
 const Chemistry &chemistry(uint8_t type);
-// Finds a type by its console name ("lipo", "lihv", "liion"); false if none.
+bool isChemistry(uint8_t type);
+// "LiPo", ..., "DC supply", "not set".
+const char *typeLabel(uint8_t type);
+// Finds a type by its console name ("lipo", "lihv", "liion", "dc", "off");
+// false if none.
 bool typeFromKey(const char *key, uint8_t &type);
 
 bool validCells(int cells); // 0 (not set) or BATTERY_CELLS_MIN..MAX

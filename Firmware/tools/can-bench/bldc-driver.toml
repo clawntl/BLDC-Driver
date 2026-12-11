@@ -229,7 +229,7 @@ mux = { byte = 0 }
   name = "param_battery_cells"
   signals = [
     { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
-    { name = "value", byte = 3, type = "f32be", enum = { 0 = "not set", 2 = "2S", 3 = "3S", 4 = "4S", 5 = "5S" } },
+    { name = "value", byte = 3, type = "f32be", enum = { 0 = "–", 2 = "2S", 3 = "3S", 4 = "4S", 5 = "5S" } },
   ]
   [[message.variant]]
   mux = 0x28
@@ -237,7 +237,7 @@ mux = { byte = 0 }
   name = "param_battery_type"
   signals = [
     { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_UNKNOWN" } },
-    { name = "value", byte = 3, type = "f32be", enum = { 0 = "LiPo", 1 = "LiHV", 2 = "Li-Ion" } },
+    { name = "value", byte = 3, type = "f32be", enum = { 0 = "LiPo", 1 = "LiHV", 2 = "Li-Ion", 3 = "DC supply", 4 = "not set" } },
   ]
   [[message.variant]]
   mux = 0x28
@@ -580,11 +580,11 @@ help = "Cells in series: 2-5, or 0 = not set (no battery checks). Applies at onc
 name = "Set battery type"
 id = "0x020 + n"
 data = "22 25 {battery_type:f32be}"
-args = [{ name = "battery_type", default = 0, min = 0, max = 2 }]
+args = [{ name = "battery_type", default = 0, min = 0, max = 4 }]
 reply_id = "0x100 + n"
 reply = "22"
 nack = "FE 22"
-help = "0 LiPo, 1 LiHV, 2 Li-Ion. Applies at once; Save keeps it."
+help = "Power source: 0 LiPo, 1 LiHV, 2 Li-Ion, 3 DC supply (no battery checks), 4 not set (3 and 4: firmware 1.11+). Applies at once; Save keeps it."
 
 [[command]]
 name = "Set pole pairs"
@@ -796,7 +796,8 @@ if r.protocol >= 8 {
     let c = send("Get param", n, [0x24]);
     let t = send("Get param", n, [0x25]);
     if !is_none(c) && !is_none(t) {
-        info(`node ${n}: battery ${c.value}${if c.value == "not set" { "" } else { " " + t.value }}, supply ${text("status.supply", n)}, battery flags ${text("status.battery", n)}`);
+        let what = if t.value == "DC supply" || t.value == "not set" || c.value == "–" { `${t.value}${if c.value == "–" { "" } else { " (" + c.value + ")" }}` } else { `${c.value} ${t.value}` };
+        info(`node ${n}: battery ${what}, supply ${text("status.supply", n)}, battery flags ${text("status.battery", n)}`);
     }
 }
 let c = send("Get config", n, [0]);
@@ -981,28 +982,31 @@ send("Get config", n, [1]);
 name = "Set battery"
 args = [
   { name = "cells", default = 3, min = 0, max = 5 },
-  { name = "battery_type", default = 0, min = 0, max = 2 },
+  { name = "battery_type", default = 0, min = 0, max = 4 },
 ]
-help = "Cells in series (2-5, 0 = not set) and type (0 LiPo, 1 LiHV, 2 Li-Ion). Applies at once; Save & reboot keeps it."
+help = "Cells in series (2-5) and type: 0 LiPo, 1 LiHV, 2 Li-Ion; or type 3 = DC supply / 4 = not set (no battery checks, cells ignored; firmware 1.11+). Applies at once; Save & reboot keeps it."
 script = '''
 let names = ["LiPo", "LiHV", "Li-Ion"];
 let low_min = [3.0, 3.0, 2.5];
 let cutoff = [3.3, 3.3, 3.0];
 let storage = [3.8, 3.85, 3.7];
 let full = [4.2, 4.35, 4.2];
-if cells != 0 && (cells < 2 || cells > 5) { abort("cells must be 2-5, or 0 = not set"); }
-let k = if battery_type < 0.5 { 0 } else if battery_type < 1.5 { 1 } else { 2 };
-let r = send("Set battery cells", n, [cells]);
+let k = if battery_type < 0.5 { 0 } else if battery_type < 1.5 { 1 } else if battery_type < 2.5 { 2 } else if battery_type < 3.5 { 3 } else { 4 };
+let nc = if k >= 3 { 0 } else { cells };   // DC supply / not set: no cell count
+if k < 3 && (nc < 2 || nc > 5) { abort("cells must be 2-5 for a battery (type 3 = DC supply, 4 = not set)"); }
+let r = send("Set battery cells", n, [nc]);
 if is_none(r) { abort("no reply"); }
 if "nack" in r || r.status != "OK" { abort(`refused (firmware before 1.8 has no battery settings)`); }
 let r = send("Set battery type", n, [k]);
-if is_none(r) || "nack" in r || r.status != "OK" { abort("battery type refused"); }
+if is_none(r) || "nack" in r || r.status != "OK" { abort(if k >= 3 { "battery type refused: DC supply / not set need firmware 1.11 (older: cells 0 = no checks)" } else { "battery type refused" }); }
 send("Get param", n, [0x24]);
 send("Get param", n, [0x25]);
-if cells == 0 {
+if k == 3 {
+    info(`node ${n}: DC supply - no battery checks`);
+} else if k == 4 {
     info(`node ${n}: battery not set - no battery checks`);
 } else {
-    info(`node ${n}: ${cells}S ${names[k]}: critical below ${fmt(low_min[k] * cells, 2)} V, low below ${fmt(cutoff[k] * cells, 2)} V, storage ${fmt(storage[k] * cells, 2)} V, full ${fmt(full[k] * cells, 2)} V`);
+    info(`node ${n}: ${nc}S ${names[k]}: critical below ${fmt(low_min[k] * nc, 2)} V, low below ${fmt(cutoff[k] * nc, 2)} V, storage ${fmt(storage[k] * nc, 2)} V, full ${fmt(full[k] * nc, 2)} V`);
 }
 wait(300);
 info(`node ${n}: supply ${text("status.supply", n)}, battery flags ${text("status.battery", n)}. Press Save & reboot to keep it.`);

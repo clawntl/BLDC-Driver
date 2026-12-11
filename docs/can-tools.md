@@ -38,7 +38,7 @@ To watch a bus that the robot's controller drives, don't tick **Send**. The card
 | Group | Contents | Takes effect |
 |---|---|---|
 | Change | Node ID, invert, store or clear the FOC alignment | After **Save & reboot** |
-| Apply at once | **Set battery** (cells 2–5 or 0 = not set; type 0 LiPo, 1 LiHV, 2 Li-Ion), **Set current loop**, **Set anti-cogging**, **Anti-cogging calibration…** | At once; **Save & reboot** keeps them |
+| Apply at once | **Set battery** (cells 2–5; type 0 LiPo, 1 LiHV, 2 Li-Ion; or type 3 = DC supply, 4 = not set: no battery checks), **Set current loop**, **Set anti-cogging**, **Anti-cogging calibration…** | At once; **Save & reboot** keeps them |
 | The motor | **Set current limit**, **Identify motor…** (FOC not started since boot; ~20 s, the wheel spins), **Set pole pairs**, R, L, Kv | **Save & reboot** keeps them (Identify motor… offers to save at the end); pole pairs from the next Start FOC, the current limit at once |
 | Runtime | Velocity telemetry interval | At once, back to 10 ms after a reset |
 

@@ -36,7 +36,8 @@
 //     heartbeat flags and ERR_BATTERY_LOW;
 // 9 = CAN FD: the driver answers in the format the host uses (CAP_CAN_FD);
 // 10 = the motor: identification (CMD_MOTOR_ID) and its parameters
-//     (PARAM_POLE_PAIRS .. PARAM_CURRENT_LIMIT).
+//     (PARAM_POLE_PAIRS .. PARAM_CURRENT_LIMIT); battery type DC supply and
+//     not set (the new default).
 #define CAN_PROTOCOL_VERSION 10
 
 // Firmware version, reported by CMD_GET_INFO and the serial `config` command.
@@ -200,7 +201,7 @@ enum ConfigParam : uint8_t {
     PARAM_COG_COMP   = 0x23, // anti-cogging compensation: 0 off (default), 1 on, 2 slots only (protocol 7)
     // Battery (protocol 8): apply at once and are kept by CMD_SAVE, like tuning.
     PARAM_BATTERY_CELLS = 0x24, // cells in series: 0 = not set (no battery checks), BATTERY_CELLS_MIN..MAX
-    PARAM_BATTERY_TYPE  = 0x25, // BatteryType
+    PARAM_BATTERY_TYPE  = 0x25, // BatteryType (DC supply and not set: protocol 10)
     // The motor (protocol 10): kept by CMD_SAVE, read and set as pending
     // values. Pole pairs are used from the next CMD_START_FOC (a change
     // clears the stored alignment and the anti-cogging table); the current
@@ -221,12 +222,18 @@ enum ConfigParam : uint8_t {
 #define BATTERY_CELLS_MIN 2
 #define BATTERY_CELLS_MAX 5
 
-// PARAM_BATTERY_TYPE values. Per-cell voltages (absolute minimum / safe
-// cutoff / storage / full) are in src/battery.cpp and docs/firmware.md.
+// PARAM_BATTERY_TYPE values: the board's power source. Battery checks run
+// only for a chemistry with the cell count set. Per-cell voltages (absolute
+// minimum / safe cutoff / storage / full) are in src/battery.cpp and
+// docs/firmware.md. DC and NOT_SET (protocol 10; before that the default
+// was LIPO, with the cell count not set) never have battery flags.
 enum BatteryType : uint8_t {
-    BATTERY_LIPO  = 0, // 3.0 / 3.3 / 3.8  / 4.2 V (default)
-    BATTERY_LIHV  = 1, // 3.0 / 3.3 / 3.85 / 4.35 V
-    BATTERY_LIION = 2, // 2.5 / 3.0 / 3.7  / 4.2 V
+    BATTERY_LIPO    = 0, // 3.0 / 3.3 / 3.8  / 4.2 V
+    BATTERY_LIHV    = 1, // 3.0 / 3.3 / 3.85 / 4.35 V
+    BATTERY_LIION   = 2, // 2.5 / 3.0 / 3.7  / 4.2 V
+    BATTERY_CHEMISTRY_COUNT,
+    BATTERY_DC      = 3, // a DC power supply: no battery checks
+    BATTERY_NOT_SET = 4, // default: no battery checks
     BATTERY_TYPE_COUNT
 };
 

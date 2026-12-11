@@ -88,8 +88,8 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `set curp <V/A>` | Current loop P (default 3). Applies at once |
 | `set curi <V/(A·s)>` | Current loop I (default 300). Applies at once |
 | `set curtf <ms>` | Current filter time constant, in ms (default 0.53). Applies at once |
-| `set cells 2-5\|off` | Battery cells in series; `off` = not set, no battery checks (the default). Applies at once |
-| `set battery lipo\|lihv\|liion` | Battery type (default `lipo`). Applies at once |
+| `set cells 2-5\|off` | Battery cells in series (default `off`). Applies at once |
+| `set battery lipo\|lihv\|liion\|dc\|off` | Power source: a battery type; `dc` = a DC power supply; `off` = not set (the default). No battery checks for `dc` and `off`. Applies at once |
 | `battery` | Battery state and the pack voltage of each threshold |
 | `motor` | The last motor identification's results |
 | `motor id` | Identify the motor: resistance, inductance, pole pairs and Kv (~20 s; FOC not started since boot, wheel free). See [Motor](#motor-firmware-111) |
@@ -184,6 +184,8 @@ battery            # check: the state and the thresholds as pack voltages
 save
 ```
 
+A board powered from a **DC supply** (a bench supply, or another application's DC rail) has no battery to check: `set battery dc` (and `save`) says so, and the battery checks, flags and the low-battery start refusal stay off. `set battery off` goes back to not set, the default, which also checks nothing. The checks only run with a battery type **and** a cell count set.
+
 The board compares the supply voltage with the battery's per-cell thresholds times the cell count:
 
 | Type | Absolute minimum | Safe cutoff | Storage | Full charge |
@@ -194,7 +196,8 @@ The board compares the supply voltage with the battery's per-cell thresholds tim
 
 | State | When | What happens |
 |---|---|---|
-| not set | `set cells off` (the default) | No checks |
+| not set | The default (`set battery off`), or no cell count | No checks |
+| DC supply | `set battery dc` | No checks |
 | no battery | Below 1.5 V per cell, e.g. the board runs from USB | No flags; FOC may start |
 | OK | Between the cutoff and full charge | — |
 | LOW | Below the safe cutoff | `BATTERY_LOW` flag in the heartbeat. **FOC won't start** (`ERR_BATTERY_LOW`) |
@@ -205,7 +208,7 @@ The board compares the supply voltage with the battery's per-cell thresholds tim
 - **Messages.** Each state change is also printed on USB serial, for example `Battery: 3S LiPo, 9.84 V (3.28 V/cell), LOW (below the safe cutoff; FOC won't start)`.
 - **Filtering.** The voltage is filtered over 2 s (`BATTERY_FILTER_S`), so the short sag when the motors accelerate doesn't count. A flag only clears once the voltage is 0.05 V per cell back past its threshold (`BATTERY_HYSTERESIS_V_PER_CELL`), so a voltage sitting on a threshold doesn't make it flicker.
 - **Voltage under load.** The voltage sags under load and recovers at rest, so a pack near its cutoff can read LOW while driving and OK again when stopped. The thresholds are meant for the resting voltage.
-- **Updating from 1.7.** A board updated from 1.7 keeps its settings, with the battery not set.
+- **Updating.** A board updated from 1.7 keeps its settings, with the battery not set. From 1.8–1.10, a board with a cell count set keeps its battery; one without becomes "not set" (before 1.11 the type said LiPo even then).
 
 **Bench test.** With a lab supply instead of the battery, set the board to `cells 3` and `battery lipo`. Turn the supply down slowly while watching `battery` or the heartbeat flags:
 - LOW below 9.9 V, CRITICAL below 9.0 V;
