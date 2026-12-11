@@ -390,8 +390,8 @@ id = "0x020 + n"
 data = "10"
 reply_id = "0x100 + n"
 reply = "10"
-timeout_ms = 4000
-help = "Motor init + alignment (1-3 s; the wheel may move). Reply ok = 1 / failed = 0. Refused (error BATTERY_LOW) while the battery is low."
+timeout_ms = 10000
+help = "Motor init + alignment (about 0.3 s with a stored alignment, up to ~7 s without; the wheel may move). Reply ok = 1 / failed = 0. Refused (error BATTERY_LOW) while the battery is low."
 
 [[command]]
 name = "Get info"
@@ -676,13 +676,13 @@ for c in cards {
 if targets.is_empty() { check("Start FOC both", false, "no driver online"); return; }
 let t = timestamp();
 for c in targets { send_only("Start FOC", c); }
-info(`Waiting up to 4 s for nodes ${targets} (the drivers send nothing while they align)...`);
-wait_until(|| targets.all(|x| age("start_foc.ok", x) < t.elapsed * 1000.0), 4000);
+info(`Waiting up to 10 s for nodes ${targets} (the drivers send nothing while they align)...`);
+wait_until(|| targets.all(|x| age("start_foc.ok", x) < t.elapsed * 1000.0), 10000);
 for c in targets {
     let fresh = age("start_foc.ok", c) < t.elapsed * 1000.0;
     let ok = fresh && value("start_foc.ok", c) == 1.0;
     let why = if "LOW" in text("status.battery", c) { " (battery low)" } else { "" };
-    check(`Start FOC node ${c}`, ok, if !fresh { "no reply within 4 s" } else if ok { `OK (${fmt(t.elapsed, 1)} s)` } else { `FAILED${why}` });
+    check(`Start FOC node ${c}`, ok, if !fresh { "no reply within 10 s" } else if ok { `OK (${fmt(t.elapsed, 1)} s)` } else { `FAILED${why}` });
 }
 '''
 
@@ -714,7 +714,7 @@ if check("CMD_GET_INFO answered", !is_none(r), if is_none(r) { "no reply: firmwa
 
 // 2. Start FOC
 let r = send("Start FOC", n);
-if !check("Start FOC", !is_none(r) && r.ok == 1.0, if is_none(r) { "no reply within 4 s" } else if "LOW" in text("status.battery", n) { "refused: battery low" } else { `reply ${r.ok}` }) { abort("FOC did not start"); }
+if !check("Start FOC", !is_none(r) && r.ok == 1.0, if is_none(r) { "no reply within 10 s" } else if "LOW" in text("status.battery", n) { "refused: battery low" } else { `reply ${r.ok}` }) { abort("FOC did not start"); }
 let m = measure(300);
 check("State is running after start", text("status.state", n) == "RUNNING", text("status.state", n));
 check("Timeout flag set while no commands are sent", m.seen("status.flags", n, "CMD_TIMEOUT"), text("status.flags", n));
