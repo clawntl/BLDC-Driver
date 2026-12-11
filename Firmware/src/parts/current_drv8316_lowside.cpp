@@ -19,6 +19,14 @@ namespace {
 // or disconnected amplifier reads near 0 V or VREF, so init() fails then
 // (the host gets ERR_CURRENT_SENSE). Re-check against the library's
 // init() when updating Simple FOC.
+//
+// A start that fails after this (initFOC(), or the offset check below) can be
+// retried, and init() then runs again. The ADC and its PWM trigger are set up
+// only the first time: Simple FOC marks ADC1 as taken for injected
+// conversions and refuses it on a second _configureADCLowSide() ("ADC1
+// already in use for injected channels! ... No ADCs available!"), so every
+// retry failed until a reboot. The offsets are measured again on every init,
+// as the motor supply may not have been on for the first attempt.
 class CheckedLowsideCurrentSense : public LowsideCurrentSense {
 public:
     using LowsideCurrentSense::LowsideCurrentSense;
@@ -26,9 +34,12 @@ public:
     int init() override {
         initialized = false;
         if (driver == nullptr) return 0;
-        params = _configureADCLowSide(driver->params, pinA, pinB, pinC);
-        if (params == SIMPLEFOC_CURRENT_SENSE_INIT_FAILED) return 0;
-        if (_driverSyncLowSide(driver->params, params) == SIMPLEFOC_CURRENT_SENSE_INIT_FAILED) return 0;
+        if (!adcReady) {
+            params = _configureADCLowSide(driver->params, pinA, pinB, pinC);
+            if (params == SIMPLEFOC_CURRENT_SENSE_INIT_FAILED) return 0;
+            if (_driverSyncLowSide(driver->params, params) == SIMPLEFOC_CURRENT_SENSE_INIT_FAILED) return 0;
+            adcReady = true;
+        }
 
         BLDCDriver *bldc = static_cast<BLDCDriver *>(driver);
         // Centred PWM (zero voltage vector): the low-side samples are taken
@@ -64,6 +75,9 @@ public:
         initialized = true;
         return 1;
     }
+
+private:
+    bool adcReady = false; // ADC configured and synced to the PWM timer
 };
 
 CheckedLowsideCurrentSense current_sense(CURRENT_SENSE_MV_PER_A, SO_A, SO_B, SO_C);
