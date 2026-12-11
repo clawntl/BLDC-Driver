@@ -87,6 +87,7 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `set cells 2-5\|off` | Battery cells in series; `off` = not set, no battery checks (the default). Applies at once |
 | `set battery lipo\|lihv\|liion` | Battery type (default `lipo`). Applies at once |
 | `battery` | Battery state and the pack voltage of each threshold |
+| `led test` | RGB LEDs (MiniFOC Mk2): each LED red, green, blue and white in turn, 1 s per step, to check the chain and colour order by eye |
 | `cur` | Show the current loop in use and the FOC loop rate |
 | `cur defaults` | Current loop back to the defaults (applies at once) |
 | `cal store` | Keep this boot's FOC alignment (FOC must already be running) |
@@ -224,6 +225,31 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 | Solid on | FOC running |
 | Double blink every second | FOC start failed (send `CMD_START_FOC` to retry) |
 
+### RGB LEDs
+
+Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the board header) show the driver on LED 1 (D5) and the battery on LED 2 (D3):
+
+| LED 1: driver | Meaning |
+|---|---|
+| Blue, fast blink | Unconfigured: set a node ID and save |
+| Green, breathing | Idle, waiting for `CMD_START_FOC` |
+| Green | FOC running, current commands arriving |
+| Amber | FOC running, but no current command for `COMMAND_TIMEOUT_MS` (0 A applied) |
+| Red, double blink | FOC start failed (send `CMD_START_FOC` to retry) |
+| Red | The DRV8316 reports a fault |
+| Magenta, breathing | Anti-cogging calibration running |
+
+| LED 2: battery | Meaning |
+|---|---|
+| Off | Battery not set (`set cells off`) |
+| Dim white | No battery: the board runs from USB |
+| Green | OK |
+| Amber | LOW: FOC won't start |
+| Red, fast blink | CRITICAL |
+| Magenta, slow blink | MISMATCH: above full charge, check the cell count and type |
+
+The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms) and only sent when they change. On a MiniFOC Mk2 running FOC, the loop rate was the same with the LEDs refreshing every 20 ms as without them (1,969 vs 1,972 Hz). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
+
 ## Configuration (`Firmware/include/motor_config.h`)
 
 | Define | Default | Description |
@@ -240,6 +266,7 @@ Each change takes a couple of seconds to show, because of the 2 s filter. `start
 | `BATTERY_HYSTERESIS_V_PER_CELL` | 0.05 V | How far past a threshold the voltage must come back before a battery flag clears |
 | `BATTERY_MISMATCH_MARGIN` | 3 % | Above full charge by more than this = `BATTERY_MISMATCH` |
 | `BATTERY_ABSENT_V_PER_CELL` | 1.5 V | Below this per cell = no battery connected |
+| `RGB_LED_BRIGHTNESS` / `RGB_LED_UPDATE_MS` | 40 (of 255) / 20 ms | RGB LED brightness, and how often their colours are worked out (boards with RGB LEDs) |
 | `SHAFT_VELOCITY_TELEMETRY_INTERVAL_US` | 10 000 | Velocity telemetry period |
 | `COMMAND_TIMEOUT_MS` | 100 | Current command timeout |
 | `CAN_STATUS_INTERVAL_MS` | 100 | Heartbeat period |
@@ -288,6 +315,7 @@ Each kind of part has an interface in [`src/hw/`](../Firmware/src/hw) and one fi
 | `hw/encoder.h` | `encoder_as5048a.cpp`, `encoder_as5047p.cpp` | `ENCODER_AS5048A`, `ENCODER_AS5047P` |
 | `hw/current_sense.h` | `current_drv8316_lowside.cpp`, `current_inline.cpp` | `CURRENT_SENSE_DRV8316_LOWSIDE`, `CURRENT_SENSE_INLINE` |
 | `hw/supply.h` | `supply_vsens.cpp`, `supply_ina226.cpp` | `SUPPLY_SENSE_ADC_DIVIDER`, `SUPPLY_SENSE_INA226` |
+| `hw/rgb_led.h` | `rgb_ws2812.cpp` (WS2812B on a TIM2_CH4 pin, sent by DMA; does nothing without `RGB_LED`) | `RGB_LED` (optional) |
 
 Every part file is compiled for every board, but its contents are inside `#if defined(<its macro>)`, so only the parts the board header selects end up in the build. Choosing no part of a kind gives an "undefined reference" link error, and choosing two gives a "multiple definition" error.
 
@@ -301,7 +329,7 @@ The rest of the firmware only uses the interfaces, so it never checks which boar
   - an encoder with `ENCODER_SPI_HZ`;
   - a current sense, either `CURRENT_SENSE_MV_PER_A` and `DRV8316_CSA_GAIN`, or `CURRENT_SENSE_SHUNT_OHMS` and `CURRENT_SENSE_GAIN`, plus `CURRENT_SENSE_OFFSET_HINT` for `motor_test`;
   - a supply sensor with its pins and constants (`V_SENS`, `VSENS_*`, or `I2C1_*`, `INA226_*`).
-- Optional: `DRV8316_BUCK_VOLTAGE`, and `HAS_DFU_BUTTON` with `DFU_BUTTON`.
+- Optional: `DRV8316_BUCK_VOLTAGE`, `HAS_DFU_BUTTON` with `DFU_BUTTON`, and `RGB_LED` (a TIM2_CH4 pin) with `RGB_LED_COUNT` for WS2812B RGB LEDs.
 
 Build flags that the STM32 core reads, rather than our code, go in `board.ini`: `USB_PRODUCT`, and on BLDC-Driver `ADC_SAMPLINGTIME`.
 
@@ -351,8 +379,9 @@ The host tools need no changes: they show the model name and use the capability 
 | `src/board_settings.*` | Per-board settings in flash (EEPROM emulation, CRC-32 and version checked) |
 | `src/cogging.*` | Anti-cogging: calibration, the table (stored after the settings) and the compensation |
 | `src/battery.*` | Battery thresholds per type, the battery state and flags (the threshold logic is checked by `static_assert`s at build time) |
+| `src/rgb_status.*` | What the RGB LEDs show, and `led test` |
 | `src/serial_console.*` | Non-blocking USB serial command console |
-| `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
+| `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`, `rgb_led.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
 | `src/parts/` | One file per part, compiled in when the board header selects it |
 | `src/dfu.*` | Reboot into the ROM DFU bootloader (also with the watchdog running), DFU button |
 | `src/clock_config.cpp` | 160 MHz clock tree from the 16 MHz HSE |

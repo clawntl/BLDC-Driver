@@ -17,6 +17,8 @@
 #include "dfu.h"
 #include "cogging.h"
 #include "battery.h"
+#include "rgb_status.h"
+#include "hw/rgb_led.h"
 
 // LED patterns: unconfigured = fast blink (5 Hz), idle = short blip every
 // second, running = solid on, FOC start failed = double blink.
@@ -66,6 +68,7 @@ void setup() {
     pinMode(SO_C, INPUT);
 
     pinMode(LED_BUILTIN, OUTPUT);
+    RgbLed::begin();
 
     // CAN transceiver on (HIGH = on on every board so far).
     pinMode(CAN_EN, OUTPUT);
@@ -121,6 +124,7 @@ void loop() {
     pollCAN();
 
     updateStatusLed();
+    RgbStatus::update();
 
     // Periodic reminder, since the boot message is easy to miss.
     static uint32_t lastReminderMs = 0;

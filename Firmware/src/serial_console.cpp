@@ -17,6 +17,7 @@
 #include "motor_control.h"
 #include "cogging.h"
 #include "battery.h"
+#include "rgb_status.h"
 #include "parse_float.h"
 
 static bool settingsEqual(const BoardSettings &a, const BoardSettings &b) {
@@ -209,6 +210,7 @@ static void printHelp() {
     Serial.println("  set cells 2-5|off       battery cells in series (off = no battery checks)");
     Serial.println("  set battery lipo|lihv|liion  battery type (cells and type apply at once; `save` keeps them)");
     Serial.println("  battery                 battery state and its thresholds");
+    Serial.println("  led test                RGB LEDs: each colour in turn (boards with RGB LEDs)");
     Serial.println("  cur                     show the current loop in use and the FOC loop rate");
     Serial.println("  cur defaults            current loop back to the defaults (applies at once)");
     Serial.println("  cal store               keep this boot's FOC alignment (FOC must be running)");
@@ -390,6 +392,10 @@ static void handleLine(char *line) {
     else if (!strcasecmp(line, "cal"))    cmdCal(args);
     else if (!strcasecmp(line, "cog"))    cmdCog(args);
     else if (!strcasecmp(line, "battery")) Battery::printStatus(Serial);
+    else if (!strcasecmp(line, "led")) {
+        if (!strcasecmp(args, "test")) RgbStatus::startTest(Serial);
+        else Serial.println("usage: led test");
+    }
     else if (!strcasecmp(line, "save"))   cmdSave();
     else if (!strcasecmp(line, "revert")) {
         pendingSettings() = activeSettings();

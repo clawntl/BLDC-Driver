@@ -16,7 +16,8 @@
 #undef LED_BUILTIN
 #define LED_BUILTIN PB2   // USER LED (D7, active high)
 
-#define RGB_LED     PA3   // WS2812B-2020 data in (D5 -> D3 chain). Not used yet.
+#define RGB_LED       PA3 // WS2812B-2020 data in: D5, then D3 (TIM2_CH4, sent by DMA)
+#define RGB_LED_COUNT 2
 
 // SPI1: DRV8316 + AS5047P encoder
 #define SPI1_SCK    PA5
