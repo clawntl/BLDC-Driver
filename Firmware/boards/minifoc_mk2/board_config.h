@@ -8,6 +8,8 @@
 // Found as "board_config.h" through -I boards/minifoc_mk2 (see board.ini here).
 // See docs/firmware.md#boards for what a board header has to define.
 
+#include "bootloader_config.h" // BOARD_ID, and the pins the CAN bootloader uses
+
 #define BOARD_HW_REV  2 // Mk2
 #define BOARD_MODEL   "MiniFOC Mk2"   // reported over CAN, max 30 characters
 

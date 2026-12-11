@@ -10,13 +10,14 @@
 #include "cogging.h"
 #include "battery.h"
 #include "hw/current_sense.h"
+#include "firmware_layout.h"
 
 namespace {
 
 // Layout written to flash. Bump SETTINGS_VERSION whenever BoardSettings
 // changes shape: an old page then fails validation and the board reports
 // itself unconfigured, instead of misreading stale bytes.
-constexpr uint32_t SETTINGS_MAGIC   = 0x53425244; // "SBRD"
+constexpr uint32_t SETTINGS_MAGIC   = SETTINGS_RECORD_MAGIC; // "SBRD"
 constexpr uint16_t SETTINGS_VERSION = 5;
 
 struct StoredSettings {
@@ -96,6 +97,9 @@ bool recordIsValid(const uint8_t *raw, uint16_t version, uint16_t size) {
 } // namespace
 
 static_assert(sizeof(StoredSettings) <= COG_TABLE_OFFSET, "settings would overlap the anti-cogging table");
+// The CAN bootloader reads the node ID from the page (firmware_layout.h).
+static_assert(offsetof(StoredSettings, settings) + offsetof(BoardSettings, nodeId) == SETTINGS_NODE_ID_OFS
+              && offsetof(StoredSettings, size) == 6, "the bootloader reads the node ID and record size here");
 
 const BoardSettings &activeSettings() { return active; }
 BoardSettings &pendingSettings() { return pending; }
@@ -129,16 +133,17 @@ bool loadBoardSettings() {
 }
 
 // End of the firmware image in flash (initialised data is stored after .text).
+// The firmware starts after the CAN bootloader (APP_BASE).
 extern "C" uint32_t _sidata, _sdata, _edata;
 
 uint32_t firmwareImageBytes() {
     const uint32_t imageEnd = reinterpret_cast<uint32_t>(&_sidata)
                             + (reinterpret_cast<uint32_t>(&_edata) - reinterpret_cast<uint32_t>(&_sdata));
-    return imageEnd - FLASH_BASE;
+    return imageEnd - APP_BASE;
 }
 
 bool firmwareOverlapsSettings() {
-    return FLASH_BASE + firmwareImageBytes() > settingsFlashAddress();
+    return APP_BASE + firmwareImageBytes() > settingsFlashAddress();
 }
 
 bool settingsUnsaved() {

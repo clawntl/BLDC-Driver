@@ -38,11 +38,14 @@
 // 10 = the motor: identification (CMD_MOTOR_ID) and its parameters
 //     (PARAM_POLE_PAIRS .. PARAM_CURRENT_LIMIT); battery type DC supply and
 //     not set (the new default).
-#define CAN_PROTOCOL_VERSION 10
+// 11 = firmware update over CAN: CMD_FW_UPDATE, the CAN bootloader (BL_*,
+//     DRIVER_STATE_BOOTLOADER), CAP_CAN_UPDATE, the bootloader version in
+//     CMD_GET_INFO and the board ID in CMD_GET_BOARD_INFO page 0.
+#define CAN_PROTOCOL_VERSION 11
 
 // Firmware version, reported by CMD_GET_INFO and the serial `config` command.
 #define FIRMWARE_VERSION_MAJOR 1
-#define FIRMWARE_VERSION_MINOR 11
+#define FIRMWARE_VERSION_MINOR 12
 #define FIRMWARE_VERSION_PATCH 0
 
 // Scale of the d current in CMD_SHAFT_VELOCITY: 16 mA per count, +-2.03 A.
@@ -89,7 +92,8 @@ enum CAN_CMD : uint8_t {
     // telemetry ID with the same command byte. Status bytes are CONFIG_*.
 
     // [0x20] -> [0x20][protocol version][fw major][fw minor][fw patch]
-    //           [image size, KB][0][0]
+    //           [image size, KB][bootloader version, 0 = none][0]
+    // (The bootloader version is protocol 11; earlier firmware sends 0.)
     CMD_GET_INFO = 0x20,
 
     // [0x21][0 = active, 1 = pending] ->
@@ -123,7 +127,10 @@ enum CAN_CMD : uint8_t {
 
     // Board description (protocol 4), so a host needs no table of boards:
     // [0x27][page] ->
-    //   page 0:    [0x27][0][capabilities, uint32 big-endian (CAP_*)][hw rev][0]
+    //   page 0:    [0x27][0][capabilities, uint32 big-endian (CAP_*)][hw rev][board ID]
+    //              (board ID: BOARD_ID in the board's board_config.h, the
+    //              board an update image is built for; protocol 11, before
+    //              that 0)
     //   page 1-5:  [0x27][page][6 characters of the model name, e.g. "MiniFO"]
     //              (pages 1-5 = characters 0-29; NUL-padded after the end, so
     //              stop at the first page containing a NUL)
@@ -180,6 +187,53 @@ enum CAN_CMD : uint8_t {
     // them. A changed motor also clears the stored alignment and the
     // anti-cogging table (pending). CMD_START_FOC is refused while it runs.
     CMD_MOTOR_ID = 0x2A,
+
+    // Firmware update (protocol 11): [0x2B][0xB0][0x07] -> [0x2B][status],
+    // then the board stops the motor and restarts in its CAN bootloader
+    // (heartbeat state DRIVER_STATE_BOOTLOADER), which takes the new image:
+    // see the BL_* commands below and docs/firmware-update.md. The two key
+    // bytes guard against a stray frame; without them: CONFIG_ERR_BAD_VALUE.
+    // CONFIG_ERR_UNKNOWN if the board has no CAN bootloader (installed over
+    // USB, see CAP_CAN_UPDATE).
+    CMD_FW_UPDATE = 0x2B,
+
+    // ---- CAN bootloader (protocol 11) --------------------------------------
+    // Answered only by the bootloader (the firmware NACKs them), on the same
+    // command / telemetry IDs as the firmware, in the format of the host's
+    // last frame. Each reply is [command][...][BlStatus] as shown.
+    //
+    // The bootloader runs at every reset for BL_WINDOW_MS before it starts
+    // the firmware: any BL_* command in that time keeps it in the bootloader
+    // (a host can rescue a board whose firmware no longer answers by sending
+    // BL_STATUS repeatedly while the board restarts). It stays without one
+    // after CMD_FW_UPDATE, and when there is no valid firmware.
+    //
+    // [0x50] -> [0x50][bootloader version][BlState][board ID]
+    //           [1 = valid firmware][its version major][minor][patch]
+    BL_STATUS = 0x50,
+    // [0x51][image size, uint24 big-endian] -> [0x51][BlStatus]
+    // Starts an update: invalidates the firmware at once (the board stays in
+    // the bootloader until a complete image is written).
+    BL_BEGIN = 0x51,
+    // [0x52][block] -> [0x52][block][BlStatus]
+    // Then the block's bytes (BL_BLOCK_SIZE, less for the last block) as data
+    // frames on BL_DATA_ID_BASE + node, in order: every byte of a frame is
+    // image data, so no padding (classic: up to 8 per frame; CAN FD: up to 64,
+    // e.g. 64-byte frames and the rest split into valid FD lengths such as
+    // 8 + 2). Block n is image bytes n * BL_BLOCK_SIZE onwards.
+    BL_BLOCK = 0x52,
+    // [0x53][block][CRC-32 of the block, big-endian][block bytes, uint16 big-endian]
+    //   -> [0x53][block][BlStatus]
+    // Checks the block and writes it to flash (~50 ms). Any block can be sent
+    // again. Block 0 holds the image header (vector table): it is checked
+    // here and written by BL_FINISH, last.
+    BL_BLOCK_END = 0x53,
+    // [0x54] -> [0x54][BlStatus]: checks the whole image (every block sent,
+    // CRC from the header) and writes block 0. The firmware is then valid.
+    BL_FINISH = 0x54,
+    // [0x55] -> [0x55][BlStatus], then starts the firmware (BL_ERR_NO_APP
+    // without a valid one).
+    BL_START_APP = 0x55,
 
     // Driver -> host: [0xFE][command byte][CONFIG_ERR_UNKNOWN]: command not
     // understood (e.g. a newer host talking to this firmware).
@@ -340,6 +394,7 @@ enum BoardCapability : uint32_t {
     CAP_MEASURES_SUPPLY_VOLTAGE = 1u << 0, // heartbeat supply mV is a measurement
     CAP_MEASURES_INPUT_CURRENT  = 1u << 1, // heartbeat bytes 5-6: input current in mA
     CAP_CAN_FD                  = 1u << 2, // answers CAN FD (+ bit-rate switch, 5 Mbit/s data) in kind
+    CAP_CAN_UPDATE              = 1u << 3, // has the CAN bootloader: CMD_FW_UPDATE works (protocol 11)
 };
 
 enum DriverState : uint8_t {
@@ -347,6 +402,38 @@ enum DriverState : uint8_t {
     DRIVER_STATE_IDLE         = 1, // waiting for CMD_START_FOC
     DRIVER_STATE_RUNNING      = 2, // FOC running, accepting current commands
     DRIVER_STATE_FAULT        = 3, // FOC start failed; CMD_START_FOC retries
+    DRIVER_STATE_BOOTLOADER   = 4, // in the CAN bootloader (protocol 11): heartbeat [0x03][4][0][0][0]
+};
+
+// ---- CAN bootloader (protocol 11) -------------------------------------------
+
+// Image data frames: host -> bootloader on BL_DATA_ID_BASE + node ID.
+#define BL_DATA_ID_BASE   0x300
+#define BL_BLOCK_SIZE     2048   // bytes per block = one flash page
+#define BL_WINDOW_MS      100    // listens this long after a reset before starting the firmware
+// A board without a node ID uses node 0 in the bootloader: commands on
+// 0x020, replies and heartbeat on 0x100, data on 0x300.
+
+// Key bytes of CMD_FW_UPDATE.
+#define FW_UPDATE_KEY0 0xB0
+#define FW_UPDATE_KEY1 0x07
+
+enum BlState : uint8_t {
+    BL_STATE_IDLE      = 0, // waiting (BL_BEGIN starts an update)
+    BL_STATE_RECEIVING = 1, // between BL_BEGIN and BL_FINISH
+    BL_STATE_DONE      = 2, // image written and checked
+};
+
+enum BlStatus : uint8_t {
+    BL_OK            = 0,
+    BL_ERR_STATE     = 1, // not now: BL_BEGIN first, or block number out of range
+    BL_ERR_SIZE      = 2, // image larger than the firmware area (or 0)
+    BL_ERR_LENGTH    = 3, // wrong number of bytes received for the block
+    BL_ERR_CRC       = 4, // block CRC does not match: send the block again
+    BL_ERR_FLASH     = 5, // flash erase / write / read-back failed
+    BL_ERR_IMAGE     = 6, // block 0 is not an image for this board (header, board ID, size)
+    BL_ERR_INCOMPLETE = 7, // BL_FINISH: blocks missing, or the image CRC does not match
+    BL_ERR_NO_APP    = 8, // BL_START_APP without valid firmware
 };
 
 enum StatusFlag : uint8_t {

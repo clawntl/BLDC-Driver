@@ -1,5 +1,5 @@
 # CAN Bench device profile for BLDC-Driver boards (github.com/clawntl/BLDC-Driver),
-# CAN protocol 10 / firmware 1.11 (Firmware/include/can_protocol.h, docs/can-protocol.md).
+# CAN protocol 11 / firmware 1.12 (Firmware/include/can_protocol.h, docs/can-protocol.md).
 # Boards with older firmware (protocol 3+) work too: fields they don't send are skipped,
 # and commands they don't know are answered with a NACK (shown in red in the log).
 #
@@ -7,12 +7,12 @@
 # archived Python tools (Firmware/tools/archive/can_test): two motor cards (node chosen per
 # card), Start FOC / Send / current slider with presets, Auto test and Bus-off test, Info,
 # a Settings window (node, invert, alignment, current loop, anti-cogging, battery, the motor
-# and its identification),
+# and its identification, firmware update over CAN),
 # "Start FOC both", linked sliders, STOP (Esc), plots and an event log.
 #
 # SAFETY: the motors WILL spin. Clamp them or lift the wheels.
 
-name = "BLDC-Driver (protocol 10)"
+name = "BLDC-Driver (protocol 11)"
 
 # Opened with CAN FD ticked, CAN Bench sends the profile's frames as FD with bit-rate switch
 # and boards with firmware 1.9+ answer in FD (docs/can-protocol.md#can-fd-protocol-9).
@@ -52,7 +52,7 @@ mux = { byte = 0 }
   mux = 0x03
   name = "status"
   signals = [
-    { name = "state", byte = 1, type = "u8", enum = { 0 = "UNCONFIGURED", 1 = "IDLE", 2 = "RUNNING", 3 = "FAULT" }, alarm = ["FAULT"], log_changes = true },
+    { name = "state", byte = 1, type = "u8", enum = { 0 = "UNCONFIGURED", 1 = "IDLE", 2 = "RUNNING", 3 = "FAULT", 4 = "BOOTLOADER" }, alarm = ["FAULT"], log_changes = true },
     { name = "flags", byte = 2, type = "u8", bit = 0, bits = 4, flags = { 0 = "CMD_TIMEOUT", 1 = "CAL_USED", 2 = "INVERTED", 3 = "DRV_FAULT" }, alarm = ["DRV_FAULT"], log_changes = true },
     # STATUS_FLAG_BATTERY_* (bits 4-6 of the same byte), protocol 8
     { name = "battery", byte = 2, type = "u8", bit = 4, bits = 3, flags = { 0 = "LOW", 1 = "CRITICAL", 2 = "MISMATCH" }, alarm = ["LOW", "CRITICAL", "MISMATCH"], log_changes = true },
@@ -75,6 +75,7 @@ mux = { byte = 0 }
     { name = "fw_minor", byte = 3, type = "u8" },
     { name = "fw_patch", byte = 4, type = "u8" },
     { name = "image_size", byte = 5, type = "u8", unit = "KB" },
+    { name = "bootloader", byte = 6, type = "u8" },   # CAN bootloader version, 0 = none (protocol 11)
   ]
 
   # GET_CONFIG replies: byte 1 says which settings (0 = active, 1 = pending)
@@ -137,8 +138,9 @@ mux = { byte = 0 }
   when = { byte = 1, value = 0 }
   name = "board_info"
   signals = [
-    { name = "caps", byte = 2, type = "u32be", flags = { 0 = "SUPPLY_V", 1 = "INPUT_I", 2 = "CAN_FD" } },
+    { name = "caps", byte = 2, type = "u32be", flags = { 0 = "SUPPLY_V", 1 = "INPUT_I", 2 = "CAN_FD", 3 = "CAN_UPDATE" } },
     { name = "hw_rev", byte = 6, type = "u8" },
+    { name = "board_id", byte = 7, type = "u8" },   # what update images are built for (protocol 11)
   ]
   [[message.variant]]
   mux = 0x27
@@ -356,6 +358,46 @@ mux = { byte = 0 }
     # reached, 8 overcurrent, 9 aborted
     { name = "progress", byte = 4, type = "u8" },
   ]
+
+  # CMD_FW_UPDATE (protocol 11): the board then restarts in its CAN bootloader
+  [[message.variant]]
+  mux = 0x2B
+  name = "fw_update"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK", 1 = "NO_BOOTLOADER", 2 = "ERR_BAD_VALUE" } }]
+
+  # CAN bootloader replies (protocol 11, docs/firmware-update.md)
+  [[message.variant]]
+  mux = 0x50
+  name = "bl_status"
+  signals = [
+    { name = "version", byte = 1, type = "u8" },
+    { name = "state", byte = 2, type = "u8", enum = { 0 = "IDLE", 1 = "RECEIVING", 2 = "DONE" } },
+    { name = "board_id", byte = 3, type = "u8" },
+    { name = "app_valid", byte = 4, type = "u8", enum = { 0 = "no", 1 = "yes" } },
+    { name = "fw_major", byte = 5, type = "u8" },
+    { name = "fw_minor", byte = 6, type = "u8" },
+    { name = "fw_patch", byte = 7, type = "u8" },
+  ]
+  [[message.variant]]
+  mux = 0x51
+  name = "bl_begin"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK", 1 = "ERR_STATE", 2 = "ERR_SIZE", 3 = "ERR_LENGTH", 4 = "ERR_CRC", 5 = "ERR_FLASH", 6 = "ERR_IMAGE", 7 = "ERR_INCOMPLETE", 8 = "ERR_NO_APP" } }]
+  [[message.variant]]
+  mux = 0x52
+  name = "bl_block"
+  signals = [{ name = "block", byte = 1, type = "u8" }, { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_STATE", 2 = "ERR_SIZE", 3 = "ERR_LENGTH", 4 = "ERR_CRC", 5 = "ERR_FLASH", 6 = "ERR_IMAGE", 7 = "ERR_INCOMPLETE", 8 = "ERR_NO_APP" } }]
+  [[message.variant]]
+  mux = 0x53
+  name = "bl_block_end"
+  signals = [{ name = "block", byte = 1, type = "u8" }, { name = "status", byte = 2, type = "u8", enum = { 0 = "OK", 1 = "ERR_STATE", 2 = "ERR_SIZE", 3 = "ERR_LENGTH", 4 = "ERR_CRC", 5 = "ERR_FLASH", 6 = "ERR_IMAGE", 7 = "ERR_INCOMPLETE", 8 = "ERR_NO_APP" } }]
+  [[message.variant]]
+  mux = 0x54
+  name = "bl_finish"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK", 1 = "ERR_STATE", 2 = "ERR_SIZE", 3 = "ERR_LENGTH", 4 = "ERR_CRC", 5 = "ERR_FLASH", 6 = "ERR_IMAGE", 7 = "ERR_INCOMPLETE", 8 = "ERR_NO_APP" } }]
+  [[message.variant]]
+  mux = 0x55
+  name = "bl_start_app"
+  signals = [{ name = "status", byte = 1, type = "u8", enum = { 0 = "OK", 1 = "ERR_STATE", 2 = "ERR_SIZE", 3 = "ERR_LENGTH", 4 = "ERR_CRC", 5 = "ERR_FLASH", 6 = "ERR_IMAGE", 7 = "ERR_INCOMPLETE", 8 = "ERR_NO_APP" } }]
 
   [[message.variant]]
   mux = 0xFE
@@ -761,6 +803,74 @@ nack = "FE 26"
 confirm = true
 help = "The motor stops. Unsaved changes are lost."
 
+# Firmware update over CAN (protocol 11): the "Update firmware" sequence uses these.
+[[command]]
+name = "Enter bootloader"
+id = "0x020 + n"
+data = "2B B0 07"
+reply_id = "0x100 + n"
+reply = "2B"
+nack = "FE 2B"
+confirm = true
+help = "The motor stops and the board restarts in its CAN bootloader, waiting for an update (BL start firmware leaves it)."
+
+[[command]]
+name = "BL status"
+id = "0x020 + n"
+data = "50"
+reply_id = "0x100 + n"
+reply = "50"
+nack = "FE 50"
+timeout_ms = 200
+help = "Answered by the CAN bootloader only. Sent within 100 ms of a reset, it keeps the board in the bootloader."
+
+[[command]]
+name = "BL begin"
+id = "0x020 + n"
+data = "51 {size:u24be}"
+args = [{ name = "size", default = 0, min = 0, max = 124928 }]
+reply_id = "0x100 + n"
+reply = "51"
+nack = "FE 51"
+timeout_ms = 1000
+
+[[command]]
+name = "BL block"
+id = "0x020 + n"
+data = "52 {block:u8}"
+args = [{ name = "block", default = 0, min = 0, max = 60 }]
+reply_id = "0x100 + n"
+reply = "52"
+nack = "FE 52"
+
+[[command]]
+name = "BL block end"
+id = "0x020 + n"
+data = "53 {block:u8} {crc:u32be} {len:u16be}"
+args = [{ name = "block", default = 0, min = 0, max = 60 }, { name = "crc", default = 0, min = 0, max = 4294967295 }, { name = "len", default = 2048, min = 0, max = 2048 }]
+reply_id = "0x100 + n"
+reply = "53"
+nack = "FE 53"
+timeout_ms = 1000
+
+[[command]]
+name = "BL finish"
+id = "0x020 + n"
+data = "54"
+reply_id = "0x100 + n"
+reply = "54"
+nack = "FE 54"
+timeout_ms = 1000
+
+[[command]]
+name = "BL start firmware"
+id = "0x020 + n"
+data = "55"
+reply_id = "0x100 + n"
+reply = "55"
+nack = "FE 55"
+help = "Leaves the CAN bootloader and starts the firmware (ERR_NO_APP without a valid one)."
+
 # =============================================================== sequences (Rhai scripts)
 [[sequence]]
 name = "Info"
@@ -785,6 +895,7 @@ for p in 1..6 {
 }
 let caps = if is_none(b) || "nack" in b { "?" } else { b.caps };
 info(`node ${n}: ${model}, firmware ${r.fw_major}.${r.fw_minor}.${r.fw_patch}, protocol ${r.protocol}, capabilities ${caps}`);
+if r.protocol >= 11 { info(`node ${n}: board ID ${if is_none(b) || "nack" in b { "?" } else { b.board_id }}, ${if r.bootloader > 0 { "CAN bootloader v" + r.bootloader } else { "no CAN bootloader (flash once over USB to install it)" }}`); }
 if r.protocol >= 7 {
     let s1 = send("Get board info", n, [6]);
     let s2 = send("Get board info", n, [7]);
@@ -1123,6 +1234,91 @@ info("Saved - the board reboots.");
 '''
 
 [[sequence]]
+name = "Update firmware"
+help = "Sends a firmware update image (<board>-<version>.bin from the build, not the -full one) over CAN: ~4 s with CAN FD frames, ~8 s classic. Needs the CAN bootloader (firmware 1.12+, installed by its USB upload). Also rescues a board left in its bootloader."
+script = '''
+let bl_why = #{ ERR_STATE: "out of step (block number / no BL begin)", ERR_SIZE: "image too large", ERR_LENGTH: "wrong number of bytes received", ERR_CRC: "CRC mismatch", ERR_FLASH: "flash write failed", ERR_IMAGE: "not an image for this board", ERR_INCOMPLETE: "blocks missing or image CRC wrong", ERR_NO_APP: "no valid firmware" };
+let path = pick_file("Firmware update image (<board>-<version>.bin)", ["bin"]);
+if path == "" { return; }
+let img = read_file(path);
+if img.len() < 256 || img.parse_le_int(0x1C, 4) != 0x50414253 { abort(`${path}: not a firmware update image (no image header). Use <board>-<version>.bin, not firmware.bin or the -full one.`); }
+let size = img.parse_le_int(0x20, 4);
+if size != img.len() { abort(`the image header says ${size} bytes, the file has ${img.len()}: use <board>-<version>.bin, not the -full one`); }
+let board_id = img[0x28];
+let version = `${img[0x29]}.${img[0x2A]}.${img[0x2B]}`;
+
+// In the firmware, or already in the bootloader (e.g. an update that stopped half-way)?
+let in_bl = heard(n, 600) && text("status.state", n) == "BOOTLOADER";
+let from = "";
+if !in_bl {
+    let r = send("Get info", n);
+    if is_none(r) {
+        // No firmware answering: try the bootloader (a board just reset, or one without firmware).
+        let s = send("BL status", n);
+        if is_none(s) || "nack" in s { abort(`node ${n} does not answer`); }
+        in_bl = true;
+    } else {
+        if r.protocol < 11 { abort(`node ${n} runs firmware ${r.fw_major}.${r.fw_minor}.${r.fw_patch}: no CAN bootloader yet. Flash firmware 1.12+ once over USB (pio run -t upload), which installs it.`); }
+        let b = send("Get board info", n, [0]);
+        if is_none(b) { abort("no reply to Get board info"); }
+        if !("CAN_UPDATE" in b.caps) { abort(`node ${n} has no CAN bootloader (firmware flashed without it, e.g. by a debugger). Flash it once over USB (pio run -t upload).`); }
+        if b.board_id != board_id { abort(`this image is for board ID ${board_id}; node ${n} is board ID ${b.board_id}`); }
+        from = ` from ${r.fw_major}.${r.fw_minor}.${r.fw_patch}`;
+    }
+}
+if !confirm(`Update node ${n}${from} to firmware ${version}?\n\n${path}\n\nThe motor stops. The board restarts in its CAN bootloader and is offline for about 5-10 s.`) { return; }
+release("Motor current", n);
+if !in_bl {
+    let r = send("Enter bootloader", n);
+    if is_none(r) || "nack" in r || r.status != "OK" { abort(`Enter bootloader refused: ${r}`); }
+}
+let s = ();
+let t = timestamp();
+while t.elapsed < 5.0 {
+    s = send("BL status", n);
+    if !is_none(s) && !("nack" in s) { break; }
+    s = ();
+    wait(50);
+}
+if is_none(s) { abort("the bootloader did not answer within 5 s"); }
+if s.board_id != board_id { abort(`this image is for board ID ${board_id}; the bootloader is on board ID ${s.board_id}`); }
+let blocks = (size + 2047) / 2048;
+info(`bootloader v${s.version}; sending ${size} bytes in ${blocks} blocks (${if fd_frames() { "CAN FD" } else { "classic CAN" }})`);
+let r = send("BL begin", n, [size]);
+if is_none(r) || r.status != "OK" { abort(`BL begin: ${if is_none(r) { "no reply" } else { bl_why[r.status] ?? r.status }}`); }
+let t0 = timestamp();
+for b in 0..blocks {
+    let start = b * 2048;
+    let len = if size - start < 2048 { size - start } else { 2048 };
+    let crc = crc32(img, start, len);
+    let ok = false;
+    for attempt in 0..3 {
+        let r = send("BL block", n, [b]);
+        if is_none(r) || r.status != "OK" { warn(`block ${b}: BL block ${if is_none(r) { "no reply" } else { r.status }}`); continue; }
+        send_bytes(0x300 + n, img, start, len);
+        let e = send("BL block end", n, [b, crc, len]);
+        if !is_none(e) && e.status == "OK" { ok = true; break; }
+        warn(`block ${b}: ${if is_none(e) { "no reply" } else { bl_why[e.status] ?? e.status }} - sending it again`);
+    }
+    if !ok { abort(`block ${b} failed 3 times. The board stays in its bootloader: run Update firmware again.`); }
+    if b % 10 == 9 || b == blocks - 1 { info(`${b + 1} / ${blocks} blocks`); }
+}
+let f = send("BL finish", n);
+if is_none(f) || f.status != "OK" { abort(`BL finish: ${if is_none(f) { "no reply" } else { bl_why[f.status] ?? f.status }}. The board stays in its bootloader: run Update firmware again.`); }
+check("Image written and checked", true, `${size} bytes in ${fmt(t0.elapsed, 1)} s`);
+send("BL start firmware", n);
+wait(300);
+let r = ();
+let t = timestamp();
+while t.elapsed < 5.0 {
+    r = send("Get info", n);
+    if !is_none(r) { break; }
+    wait(100);
+}
+check("Firmware running", !is_none(r) && `${r.fw_major}.${r.fw_minor}.${r.fw_patch}` == version, if is_none(r) { "no reply" } else { `firmware ${r.fw_major}.${r.fw_minor}.${r.fw_patch}` });
+'''
+
+[[sequence]]
 name = "Re-run alignment"
 help = "Clear the stored sensor alignment, align again with Start FOC, then store it."
 script = '''
@@ -1254,6 +1450,12 @@ widgets = [
     { type = "button", command = "Reboot" },
     { type = "button", sequence = "Re-run alignment", label = "Re-run alignment…" },
     { type = "button", sequence = "Read settings", label = "Refresh" },
+  ] },
+  { type = "separator" },
+  { type = "text", small = true, text = "Firmware (over CAN, firmware 1.12+)" },
+  { type = "row", widgets = [
+    { type = "button", sequence = "Update firmware", label = "Update firmware…" },
+    { type = "button", command = "BL start firmware", label = "Leave bootloader" },
   ] },
 ]
 

@@ -5,7 +5,7 @@
 # because they create global objects at start-up. SimpleFOCDrivers' comms/
 # folder (register access, telemetry, I2C commander, which also pulls in the
 # I2C driver) was ~2.9 KB of a flash budget that is nearly used up (the
-# settings page starts at 126 KB, see docs/firmware.md#flash-size-limit).
+# firmware has 122 KB, see docs/firmware.md#flash-layout).
 #
 # Boards with no I2C parts (custom_no_i2c = yes in their board.ini) also
 # leave out the Wire library and the library sources that use it: an unused

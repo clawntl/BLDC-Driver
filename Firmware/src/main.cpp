@@ -89,7 +89,7 @@ void setup() {
     }
 
     if (firmwareOverlapsSettings()) {
-        Serial.println("ERROR: firmware image overlaps the settings flash page (>126 KB) - settings can't be saved!");
+        Serial.println("ERROR: firmware image overlaps the settings flash page (>122 KB) - settings can't be saved!");
     }
     if (!loadBoardSettings()) {
         Serial.println("No valid board settings in flash.");

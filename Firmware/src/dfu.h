@@ -27,3 +27,12 @@ void checkDfuRequestAtBoot();
 // then resets. Prints a warning if PB8 never went low. Never returns.
 // (A watchdog reset can't do this, so it may still land in the bootloader.)
 void softwareReset();
+
+// Version of the CAN bootloader in the first 4 KB of flash (src/bootloader/),
+// 0 if there is none (firmware flashed on its own, e.g. by a debugger).
+#include <stdint.h>
+uint8_t bootloaderVersion();
+
+// Restarts in the CAN bootloader and keeps it there, ready for an update
+// over CAN (CMD_FW_UPDATE). Only with bootloaderVersion() > 0. Never returns.
+void rebootToCanBootloader();

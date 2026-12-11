@@ -195,7 +195,7 @@ static void sendStatus() {
 
 // Work that has to wait until the reply has gone out (it stops the CPU or
 // resets it): run from pollCAN() a few ms after the command.
-enum class DeferredAction : uint8_t { None, SaveAndReboot, Reboot };
+enum class DeferredAction : uint8_t { None, SaveAndReboot, Reboot, EnterBootloader };
 static DeferredAction deferredAction = DeferredAction::None;
 static uint32_t deferredAtMs = 0;
 
@@ -213,7 +213,7 @@ static void replyGetInfo() {
     const uint32_t kb = (firmwareImageBytes() + 1023) / 1024;
     const uint8_t frame[8] = { CMD_GET_INFO, CAN_PROTOCOL_VERSION,
                                FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH,
-                               (uint8_t)min<uint32_t>(kb, 255), 0, 0 };
+                               (uint8_t)min<uint32_t>(kb, 255), bootloaderVersion(), 0 };
     sendFrame(frame, sizeof(frame), telemetryCanId());
 }
 
@@ -225,7 +225,8 @@ static void replyGetBoardInfo(uint8_t page) {
         frame[3] = (uint8_t)(caps >> 16);
         frame[4] = (uint8_t)(caps >> 8);
         frame[5] = (uint8_t)caps;
-        frame[6] = BOARD_HW_REV;   // frame[7] reserved, 0
+        frame[6] = BOARD_HW_REV;
+        frame[7] = BOARD_ID;
     } else if (page <= 5) {
         // Characters (page-1)*6 .. +5 of the model name, NUL-padded.
         const char *model = boardModel();
@@ -591,6 +592,17 @@ static void handleCommandMessage(const CANFDMessage &rxMsg) {
             replyStatus(CMD_REBOOT, CONFIG_OK);
             deferAction(DeferredAction::Reboot);
             break;
+        case CMD_FW_UPDATE:
+            if (!bootloaderVersion()) {
+                replyStatus(CMD_FW_UPDATE, CONFIG_ERR_UNKNOWN);
+            } else if (rxMsg.len < 3 || rxMsg.data[1] != FW_UPDATE_KEY0 || rxMsg.data[2] != FW_UPDATE_KEY1) {
+                replyStatus(CMD_FW_UPDATE, CONFIG_ERR_BAD_VALUE);
+            } else {
+                Serial.println("CAN: firmware update - stopping the motor, restarting in the CAN bootloader");
+                replyStatus(CMD_FW_UPDATE, CONFIG_OK);
+                deferAction(DeferredAction::EnterBootloader);
+            }
+            break;
         default: {
             // CMD_SHAFT_VELOCITY / CMD_DRIVER_STATUS / CMD_ERROR are only ever
             // sent by the drivers; anything else is a command we don't know.
@@ -616,6 +628,8 @@ static void runDeferredAction() {
         if (IWatchdog.isEnabled()) IWatchdog.reload();
         const bool ok = saveBoardSettings();
         Serial.println(ok ? "Settings saved and verified. Rebooting..." : "ERROR: flash verify failed! Rebooting...");
+    } else if (a == DeferredAction::EnterBootloader) {
+        rebootToCanBootloader();
     } else {
         Serial.println("Rebooting...");
     }
