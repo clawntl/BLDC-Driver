@@ -16,6 +16,7 @@
 #include "serial_console.h"
 #include "dfu.h"
 #include "cogging.h"
+#include "battery.h"
 
 // LED patterns: unconfigured = fast blink (5 Hz), idle = short blip every
 // second, running = solid on, FOC start failed = double blink.
@@ -115,6 +116,7 @@ void loop() {
     motorControlLoop();
 
     updateSupplyMonitor();
+    Battery::update();
 
     pollCAN();
 

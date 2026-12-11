@@ -8,6 +8,7 @@
 
 #include "can_protocol.h"
 #include "cogging.h"
+#include "battery.h"
 
 namespace {
 
@@ -15,7 +16,7 @@ namespace {
 // changes shape: an old page then fails validation and the board reports
 // itself unconfigured, instead of misreading stale bytes.
 constexpr uint32_t SETTINGS_MAGIC   = 0x53425244; // "SBRD"
-constexpr uint16_t SETTINGS_VERSION = 3;
+constexpr uint16_t SETTINGS_VERSION = 4;
 
 struct StoredSettings {
     uint32_t      magic;
@@ -63,6 +64,28 @@ struct StoredSettingsV2 {
 };
 static_assert(sizeof(StoredSettingsV2) == 32, "layout 2 must match what firmware 1.4-1.6 wrote");
 
+// Layout 3 (firmware 1.7): without the battery. (The battery fields fit in
+// what was padding, so the size is the same; the version tells them apart.)
+struct BoardSettingsV3 {
+    uint8_t nodeId;
+    bool    invertDirection;
+    bool    calibrationValid;
+    int8_t  sensorDirection;
+    float   zeroElectricAngle;
+    float   currentP;
+    float   currentI;
+    float   currentTf;
+    uint8_t cogComp;
+};
+struct StoredSettingsV3 {
+    uint32_t        magic;
+    uint16_t        version;
+    uint16_t        size;
+    BoardSettingsV3 settings;
+    uint32_t        crc;
+};
+static_assert(sizeof(StoredSettingsV3) == 36, "layout 3 must match what firmware 1.7 wrote");
+
 BoardSettings active;
 BoardSettings pending;
 
@@ -95,6 +118,7 @@ bool settingsAreSane(const BoardSettings &s) {
         if (s.zeroElectricAngle < 0.0f || s.zeroElectricAngle > 6.2832f) return false;
     }
     if (s.cogComp > 2) return false;
+    if (!Battery::validCells(s.batteryCells) || !Battery::validType(s.batteryType)) return false;
     return validCurrentP(s.currentP) && validCurrentI(s.currentI) && validCurrentTf(s.currentTf);
 }
 
@@ -106,6 +130,11 @@ bool storedV1IsValid(const StoredSettingsV1 &st) {
 bool storedV2IsValid(const StoredSettingsV2 &st) {
     if (st.magic != SETTINGS_MAGIC || st.version != 2 || st.size != sizeof(StoredSettingsV2)) return false;
     return crc32(reinterpret_cast<const uint8_t *>(&st), offsetof(StoredSettingsV2, crc)) == st.crc;
+}
+
+bool storedV3IsValid(const StoredSettingsV3 &st) {
+    if (st.magic != SETTINGS_MAGIC || st.version != 3 || st.size != sizeof(StoredSettingsV3)) return false;
+    return crc32(reinterpret_cast<const uint8_t *>(&st), offsetof(StoredSettingsV3, crc)) == st.crc;
 }
 
 bool storedIsValid(const StoredSettings &st) {
@@ -132,9 +161,29 @@ bool loadBoardSettings() {
         pending = st.settings;
         return true;
     }
-    // Saved by firmware 1.4-1.6? Keep it, with anti-cogging off. (Older
+    // Saved by firmware 1.7? Keep it, with the battery not set. (Older
     // layouts are rewritten in the new one at the next save.)
     BoardSettings s{};
+    StoredSettingsV3 v3;
+    readStored(v3);
+    if (storedV3IsValid(v3)) {
+        s.nodeId            = v3.settings.nodeId;
+        s.invertDirection   = v3.settings.invertDirection;
+        s.calibrationValid  = v3.settings.calibrationValid;
+        s.sensorDirection   = v3.settings.sensorDirection;
+        s.zeroElectricAngle = v3.settings.zeroElectricAngle;
+        s.currentP          = v3.settings.currentP;
+        s.currentI          = v3.settings.currentI;
+        s.currentTf         = v3.settings.currentTf;
+        s.cogComp           = v3.settings.cogComp;
+        if (settingsAreSane(s)) {
+            active  = s;
+            pending = s;
+            return true;
+        }
+        s = BoardSettings{};
+    }
+    // Saved by firmware 1.4-1.6? Keep it, with anti-cogging off.
     StoredSettingsV2 v2;
     readStored(v2);
     if (storedV2IsValid(v2)) {
@@ -196,6 +245,8 @@ bool settingsUnsaved() {
         || active.currentI != pending.currentI
         || active.currentTf != pending.currentTf
         || active.cogComp != pending.cogComp
+        || active.batteryCells != pending.batteryCells
+        || active.batteryType != pending.batteryType
         || Cogging::tableUnsaved();
 }
 

@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "motor_config.h" // CURRENT_LOOP_*_DEFAULT
+#include "can_protocol.h" // BatteryType
 
 // Per-board settings kept in flash, so a single firmware image can be flashed
 // to both motor drivers and then configured over USB serial (see
@@ -45,6 +46,12 @@ struct BoardSettings {
     // applies at once, saving keeps it. The table itself is stored after
     // these settings, see cogging.h.
     uint8_t cogComp = 0;
+
+    // Battery (settings layout 4, firmware 1.8): cells in series (0 = not
+    // set: no battery checks) and BatteryType. Apply at once like the current
+    // loop; see battery.h.
+    uint8_t batteryCells = 0;
+    uint8_t batteryType  = BATTERY_LIPO;
 };
 
 // Range checks for the current loop values (see CURRENT_LOOP_*_MAX).
@@ -64,7 +71,7 @@ BoardSettings &pendingSettings();
 // "unconfigured") if the page is blank, corrupt or from an incompatible
 // layout version. Settings saved by older firmware are read too: 1.0-1.3
 // (layout 1) with the current loop at its defaults, 1.4-1.6 (layout 2) with
-// anti-cogging off.
+// anti-cogging off, 1.7 (layout 3) with the battery not set.
 bool loadBoardSettings();
 
 // Writes pendingSettings() and the anti-cogging table to flash and reads

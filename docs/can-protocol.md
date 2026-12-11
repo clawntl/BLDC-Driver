@@ -1,6 +1,6 @@
 # CAN protocol
 
-The definitions live in [`Firmware/include/can_protocol.h`](../Firmware/include/can_protocol.h). To try the protocol from a PC, use the [CAN test tools](can-tools.md).
+The definitions live in [`Firmware/include/can_protocol.h`](../Firmware/include/can_protocol.h). To try the protocol from a PC, use [CAN Bench with this project's device profile](can-tools.md).
 
 ## Protocol versions
 
@@ -15,6 +15,7 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 | 5 | 1.4 | `CMD_GET_PARAM`; current loop tuning (`PARAM_CURRENT_P/I/TF`) and the FOC loop rate (`PARAM_FOC_LOOP_HZ`) |
 | 6 | 1.6 | The measured q and d currents in `CMD_SHAFT_VELOCITY` (8 bytes) |
 | 7 | 1.7 | Anti-cogging: `CMD_COGGING`, `PARAM_COG_COMP`; the board's serial number (`CMD_GET_BOARD_INFO` pages 6–7) |
+| 8 | 1.8 | Battery type and cell count (`PARAM_BATTERY_CELLS`, `PARAM_BATTERY_TYPE`); battery flags in the heartbeat (status flag bits 4–6); `ERR_BATTERY_LOW` |
 
 ## Basics
 
@@ -93,9 +94,11 @@ These are sent on the board's command ID (`0x021` or `0x022`). The reply comes b
 | `0x21` | `PARAM_CURRENT_I` | 0–100 000 V/(A·s) (default 300) | Tuning: current loop I, both axes |
 | `0x22` | `PARAM_CURRENT_TF` | 0–0.01 s (default 0.00053) | Tuning: time constant of the filter on the measured currents |
 | `0x23` | `PARAM_COG_COMP` | 0 off (default), 1 on, 2 slots only | Tuning (protocol 7): anti-cogging compensation |
+| `0x24` | `PARAM_BATTERY_CELLS` | 0 = not set (default, no battery checks), 2–5 | Tuning (protocol 8): cells in series. See [Battery](#battery-status-flag-bits-46-protocol-8) |
+| `0x25` | `PARAM_BATTERY_TYPE` | 0 LiPo (default), 1 LiHV, 2 Li-Ion | Tuning (protocol 8): battery type |
 | `0x30` | `PARAM_FOC_LOOP_HZ` | read only | FOC loop rate while running, Hz (0 = not running). `CMD_SET_PARAM` answers status 1 |
 
-**Tuning** parameters apply at once (also while the motor runs) **and** change the pending settings: `CMD_SAVE` keeps them, `CMD_REVERT` goes back to the saved values. See [Current loop](firmware.md#current-loop).
+**Tuning** parameters apply at once (also while the motor runs) **and** change the pending settings: `CMD_SAVE` keeps them, `CMD_REVERT` goes back to the saved values. See [Current loop](firmware.md#current-loop) and [Battery](firmware.md#battery-firmware-18).
 
 Saved parameters and `CMD_CALIBRATION` change the **pending** settings, exactly like the serial console's `set` and `cal`. They take effect after `CMD_SAVE`. `CMD_CALIBRATION` store needs FOC to be running (it keeps this boot's alignment); clear makes the next start run the sensor alignment.
 
@@ -115,7 +118,7 @@ Saved parameters and `CMD_CALIBRATION` change the **pending** settings, exactly 
 
 Payload: `[0x10]` (any extra bytes are ignored).
 
-This frame starts the motor: initialisation plus sensor alignment. It blocks for about 0.3 s with a stored alignment (the alignment and current-sense checks are skipped) and a few seconds without. The driver replies with a `CMD_START_FOC` frame. Sending the command again while FOC is already running simply replies "ok" again.
+This frame starts the motor: initialisation plus sensor alignment. It blocks for about 0.3 s with a stored alignment on the BLDC-Driver v0.2 (the alignment and current-sense checks are skipped), about 3 s on the MiniFOC Mk2 (its inline current sense still runs SimpleFOC's 2.2 s check), and up to ~7 s without a stored alignment. The driver replies with a `CMD_START_FOC` frame. Sending the command again while FOC is already running simply replies "ok" again.
 
 #### Anti-cogging (`CMD_COGGING`, protocol 7)
 
@@ -214,6 +217,25 @@ New bits are added when a board gains something a host can use. A host should ig
 | 1 | `CALIBRATION_USED` | The stored alignment was used and `initFOC` alignment was skipped |
 | 2 | `INVERTED` | The direction invert setting is on |
 | 3 | `DRIVER_FAULT` | The DRV8316 reported a fault at the last poll |
+| 4 | `BATTERY_LOW` | Protocol 8: the battery is below its safe cutoff. Also set while `BATTERY_CRITICAL` is |
+| 5 | `BATTERY_CRITICAL` | Protocol 8: the battery is below its absolute minimum. Stop now |
+| 6 | `BATTERY_MISMATCH` | Protocol 8: the battery is above full charge, so the cell count or type is probably set wrong |
+
+### Battery (status flag bits 4–6, protocol 8)
+
+With a battery set (`PARAM_BATTERY_CELLS` 2–5 and `PARAM_BATTERY_TYPE`), the board compares its supply voltage with that battery's per-cell thresholds times the cell count:
+
+| Type | Absolute minimum (`CRITICAL` below) | Safe cutoff (`LOW` below) | Storage | Full charge (`MISMATCH` 3 % above) |
+|---|---|---|---|---|
+| 0 LiPo | 3.0 V | 3.3 V | 3.8 V | 4.2 V |
+| 1 LiHV | 3.0 V | 3.3 V | 3.85 V | 4.35 V |
+| 2 Li-Ion | 2.5 V | 3.0 V | 3.7 V | 4.2 V |
+
+- **Filtering:** the voltage is filtered over about 2 s, so the short sag when the motors accelerate doesn't set a flag.
+- **Hysteresis:** a flag clears only once the voltage is 0.05 V per cell back past its threshold.
+- **Not set or no battery:** no flags are set while the battery is not set, or while the supply reads below 1.5 V per cell, which means no battery is connected (for example, the board runs from USB).
+- **Report only:** the board does **not** stop a running motor for the battery. It only reports, so the host can bring a balancing robot to rest first.
+- **Start refused:** `CMD_START_FOC` is refused while `BATTERY_LOW` is set. The board replies `0.0` (failed), sends `ERR_BATTERY_LOW` and goes to state `FAULT`. Send `CMD_START_FOC` again once the battery is charged.
 
 ### Error codes (`CMD_ERROR` payload)
 
@@ -223,6 +245,7 @@ New bits are added when a board gains something a host can use. A host should ig
 | 2 | `ERR_CURRENT_SENSE` | Current-sense initialisation failed |
 | 3 | `ERR_FOC_INIT` | `initFOC()` failed (sensor or current-sense alignment) |
 | 4 | `ERR_DRIVER_FAULT` | DRV8316 fault flag set (over-current, over-temperature, undervoltage and so on; the details are printed on the serial console) |
+| 5 | `ERR_BATTERY_LOW` | Protocol 8: `CMD_START_FOC` refused because the battery is below its safe cutoff |
 
 ## Typical sequence
 

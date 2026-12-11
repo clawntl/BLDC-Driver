@@ -46,6 +46,23 @@
 #define SUPPLY_TRACK_INTERVAL_MS 20
 #define SUPPLY_TRACK_FILTER_S    0.5f
 
+// Battery monitoring (src/battery.h; the battery type and cell count are
+// board settings). The supply voltage is filtered with this time constant
+// before it is compared with the battery's thresholds, so the short sag when
+// the motors accelerate doesn't count; it is sampled this often.
+#define BATTERY_FILTER_S            2.0f
+#define BATTERY_SAMPLE_INTERVAL_MS  50
+// A state is only left again once the voltage is this far (per cell) back on
+// the other side of its threshold, so a voltage sitting on a threshold
+// doesn't make the flags flicker.
+#define BATTERY_HYSTERESIS_V_PER_CELL 0.05f
+// Above full charge by more than this fraction = MISMATCH (wrong cell count
+// or type set, e.g. a 4S pack on a board set to 3S).
+#define BATTERY_MISMATCH_MARGIN     0.03f
+// Below this per cell = no battery connected (e.g. the board runs from USB):
+// no flags, and FOC may start (it then runs from whatever supply there is).
+#define BATTERY_ABSENT_V_PER_CELL   1.5f
+
 // Motor phase current limit, in Amps.
 #define MOTOR_CURRENT_LIMIT 2.0f
 
