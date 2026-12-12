@@ -38,7 +38,7 @@ Boards that already have firmware 1.12 or later with the CAN bootloader can skip
 
 1. Wire both boards to the CAN bus and the adapter.
 2. **Lift the robot so that both wheels turn freely.** Motor identification, alignment, anti-cogging calibration and the tests all spin the motors.
-3. Connect the bench supply to the battery input. Leave it at its usual setting: the robot's battery voltage (11.4 V for 3S) and a 1 A limit are plenty, because the motors draw about 0.1 A each when free.
+3. Connect the bench supply to the battery input, set to the robot's battery voltage (11.4 V for 3S) with a **current limit of at least 0.5 A** (1 A is the usual setting). Motor identification drives the motor with up to 1 A. With a lower limit the supply sags, the boards flag the battery LOW / CRITICAL and identification fails with "inconsistent readings". The script checks the limit and refuses to spin the motors below 0.5 A.
 4. Close CAN Bench if it is open.
 
 Check that the supply responds:
@@ -129,6 +129,8 @@ The zero angle differs from board to board and only shows that the alignment is 
 | `node N: no settings report` / `no status received` | Board unpowered, CAN not wired or not terminated, or the board has no node ID yet (step 1) |
 | `node N reports node ID M` | The board has a different ID: give it the right one over USB (`usb_console.py "set node N" save`) |
 | `bench supply not used (…)` | The supply isn't connected, or `pyserial` is missing. Power the boards yourself, or fix the connection |
+| `bench supply current limit is 0.20 A …` (exit 2) | Raise the supply's current limit to 1 A on its front panel, or `python psu.py set 11.4 1.0` |
+| Identification fails with "inconsistent readings: current sense?", and the log shows the battery going LOW / CRITICAL | The supply sagged: its current limit is too low, or the battery is flat |
 | `Start FOC failed` | Battery flags (supply below the low threshold for the cells set): check the supply voltage. A driver fault: check the motor wiring |
 | Motor identification fails | The wheel wasn't free, or FOC had already run since boot (the script reboots first, so this means the reboot did not happen) |
 | Auto test: "spins in the expected direction" fails | The invert setting is wrong for that node |

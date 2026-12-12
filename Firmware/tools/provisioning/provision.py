@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PROFILE = os.path.normpath(os.path.join(HERE, "..", "can-bench", "bldc-driver.toml"))
 ALL_STEPS = ["check", "firmware", "battery", "direction", "identify", "align", "cogging", "test", "verify"]
 BATTERY_TYPES = ["LiPo", "LiHV", "Li-Ion", "DC supply", "not set"]
+MIN_PSU_LIMIT_A = 0.5   # motor identification drives up to 1 A; with less the supply sags and readings go wrong
 REBOOT_S = 3.0          # a board saving and rebooting is back on the bus well within this
 
 
@@ -185,6 +186,13 @@ def main():
         try:
             import psu as psu_mod
             psu = psu_mod.Psu()
+            v_set, a_set = psu.setpoint(psu.group())
+            if moving and a_set < MIN_PSU_LIMIT_A:
+                psu.close()
+                log.close()
+                die(f"bench supply current limit is {a_set:.2f} A: the motors need at least {MIN_PSU_LIMIT_A} A "
+                    f"(identification sags the supply otherwise). Raise it on the supply or with "
+                    f"`python psu.py set {v_set:.1f} 1.0`, or use --no-psu")
             psu_was_on = psu.is_on()
             if not psu_was_on:
                 say("bench supply: switching on")
