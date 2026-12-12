@@ -27,6 +27,7 @@ DEFAULT_PROFILE = os.path.normpath(os.path.join(HERE, "..", "can-bench", "bldc-d
 ALL_STEPS = ["check", "firmware", "battery", "direction", "identify", "align", "cogging", "test", "verify"]
 BATTERY_TYPES = ["LiPo", "LiHV", "Li-Ion", "DC supply", "not set"]
 MIN_PSU_LIMIT_A = 0.5   # motor identification drives up to 1 A; with less the supply sags and readings go wrong
+RUN_PSU_LIMIT_A = 1.0   # what the limit is raised to for a run when it is lower
 REBOOT_S = 3.0          # a board saving and rebooting is back on the bus well within this
 
 
@@ -182,17 +183,20 @@ def main():
 
     psu = None
     psu_was_on = True
+    restore_limit = None
     if not a.no_psu:
         try:
             import psu as psu_mod
             psu = psu_mod.Psu()
-            v_set, a_set = psu.setpoint(psu.group())
+            g = psu.group()
+            v_set, a_set = psu.setpoint(g)
             if moving and a_set < MIN_PSU_LIMIT_A:
-                psu.close()
-                log.close()
-                die(f"bench supply current limit is {a_set:.2f} A: the motors need at least {MIN_PSU_LIMIT_A} A "
-                    f"(identification sags the supply otherwise). Raise it on the supply or with "
-                    f"`python psu.py set {v_set:.1f} 1.0`, or use --no-psu")
+                # identification drives up to 1 A: raise the limit for this run, put it back at the end
+                psu.set(g, v_set, RUN_PSU_LIMIT_A)
+                restore_limit = (g, v_set, a_set)
+                if psu.setpoint(g)[1] < MIN_PSU_LIMIT_A:
+                    raise IOError("the supply did not take the new current limit")
+                say(f"bench supply: current limit {a_set:.2f} A -> {RUN_PSU_LIMIT_A:.1f} A for this run (restored at the end)")
             psu_was_on = psu.is_on()
             if not psu_was_on:
                 say("bench supply: switching on")
@@ -201,6 +205,11 @@ def main():
             say(f"bench supply: {v:.2f} V, {i:.3f} A")
         except Exception as e:      # no supply, or no pyserial: power is up to you
             say(f"bench supply not used ({e})")
+            if restore_limit is not None:
+                try:
+                    psu.set(*restore_limit)
+                except Exception:
+                    pass
             psu = None
 
     code = 0
@@ -332,6 +341,12 @@ def main():
         record("stopped", None, False, "interrupted (Ctrl+C)")
         code = 1
     finally:
+        if psu is not None and restore_limit is not None:
+            try:
+                psu.set(*restore_limit)
+                say(f"bench supply: current limit back to {restore_limit[2]:.2f} A")
+            except Exception as e:
+                say(f"bench supply: could not restore the current limit ({e})")
         if psu is not None and not a.keep_power and not psu_was_on:
             try:
                 psu.off()

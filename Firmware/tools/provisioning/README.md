@@ -15,7 +15,7 @@ Requirements: Python 3.8+, `pyserial`, CAN Bench v0.3.9 or later (for `--arg` an
 
 - **The motors spin** in `identify`, `align`, `cogging` and `test`. Run those steps only when the user has said the wheels are lifted. `--yes` skips the script's own question, so it is your job to have asked.
 - Only one program can hold the CAN adapter. If CAN Bench is open (the user's window), `provision.py` times out or exits with code 2. Ask the user to close it; never kill a CAN Bench you did not start.
-- **Bench supply:** never run WeAct's example `com_pdpower.py` (its main does a factory reset). Never save, reset or factory-reset the supply. Don't change its voltage or current limit (`psu.py set`) unless the user asks. `psu.py on` and `off` are fine.
+- **Bench supply:** never run WeAct's example `com_pdpower.py` (its main does a factory reset). Never save, reset or factory-reset the supply. Setting the voltage and current limit a test needs (`psu.py set`, e.g. 11.4 V / 1.0 A for a 3S robot) is fine, and so are `psu.py on` and `off`; check the setpoint (`psu.py`) before anything spins.
 - Give node IDs over USB with one board connected (or `--serial` / `--port`) and that board **off the shared CAN bus**. Two boards with the same node ID on one bus can only be separated over USB.
 - `provision.py` saves to the boards' flash (Save & reboot). Don't run it on a robot whose settings the user wants to keep unless they asked for it. Use `--steps check` to read the settings without changing anything, and `verify` to compare them.
 - Keep the report files: they are the robot's record.
@@ -44,7 +44,7 @@ python provision.py [--robot NAME] [--nodes N ...] [--cells 2-5] [--battery TYPE
 | `--report-dir` | `provision-reports` | Where the reports go (relative to the current folder) |
 | `--yes` | off | Don't ask before the motors spin |
 
-**Exit codes:** `0` = every step passed; `1` = a step or check failed (the run stops at the first failure, the report says which); `2` = setup error (bad option, CAN Bench or profile not found, the wheels question answered no, or the bench supply's current limit below 0.5 A when motors are to spin). `argparse` errors also exit with 2.
+**Exit codes:** `0` = every step passed; `1` = a step or check failed (the run stops at the first failure, the report says which); `2` = setup error (bad option, CAN Bench or profile not found, the wheels question answered no). `argparse` errors also exit with 2.
 
 ### Steps in detail
 
@@ -140,7 +140,7 @@ p.close()
 
 Other methods: `who_am_i()`, `input()` (state, input V, PD request V), `group()` (active group), `setpoint(gid)` (V, A), `state()` (output on, constant current), `output(on, settle_s)`, `set(gid, volts, amps)` (range-checked). The protocol is described at the top of `psu.py`. There is no CRC; numbers are little-endian. The module never saves, resets or factory-resets the supply.
 
-On the SBR bench, the active group is set to 11.4 V / 1.0 A, which is a 3S Li-Ion pack at its nominal voltage. `provision.py` needs a limit of at least 0.5 A before it spins the motors: motor identification drives up to 1 A, and below that the supply sags and identification fails with "inconsistent readings".
+On the SBR bench, the active group is set to 11.4 V / 1.0 A, which is a 3S Li-Ion pack at its nominal voltage. Motor identification drives up to 1 A, and with a limit below 0.5 A the supply sags and identification fails with "inconsistent readings". So when motors are to spin and the active group's limit is below 0.5 A, `provision.py` raises it to 1.0 A (same voltage) for the run and restores it at the end.
 
 ## usb_console.py
 

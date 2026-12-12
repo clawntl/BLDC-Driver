@@ -38,7 +38,7 @@ Boards that already have firmware 1.12 or later with the CAN bootloader can skip
 
 1. Wire both boards to the CAN bus and the adapter.
 2. **Lift the robot so that both wheels turn freely.** Motor identification, alignment, anti-cogging calibration and the tests all spin the motors.
-3. Connect the bench supply to the battery input, set to the robot's battery voltage (11.4 V for 3S) with a **current limit of at least 0.5 A** (1 A is the usual setting). Motor identification drives the motor with up to 1 A. With a lower limit the supply sags, the boards flag the battery LOW / CRITICAL and identification fails with "inconsistent readings". The script checks the limit and refuses to spin the motors below 0.5 A.
+3. Connect the bench supply to the battery input, set to the robot's battery voltage (11.4 V for 3S) with a **current limit of at least 0.5 A** (1 A is the usual setting). Motor identification drives the motor with up to 1 A. With a lower limit the supply sags, the boards flag the battery LOW / CRITICAL and identification fails with "inconsistent readings". If the limit is below 0.5 A, the script raises it to 1.0 A for the run (the voltage is unchanged) and puts it back at the end.
 4. Close CAN Bench if it is open.
 
 Check that the supply responds:
@@ -60,19 +60,32 @@ python tools/provisioning/provision.py --robot SBR-03 --nodes 1 2 --cells 3 --ba
 - `--invert` lists the nodes whose motor runs the other way round. On the SBR, the left motor (node 1) is mirrored, so it is inverted. With `--invert` given but empty, every node is set to normal. Without `--invert`, the direction is left as it is.
 - To update the firmware over CAN first, add `--firmware minifoc_mk2-1.12.1.bin`, giving one image per board type. Use the update image from `.pio/build/<env>/`, not the `-full` one.
 
-The script asks once whether the wheels are lifted, then takes several minutes for two boards. It prints one line per step (example):
+The script asks once whether the wheels are lifted, then takes about 5 minutes for two boards. It prints one line per step. This is a real run on the first SBR Mk2:
 
 ```text
-14:02:11 PASS  check node 1: MiniFOC Mk2, firmware 1.12.1, CAN bootloader v1, board ID 2
-14:02:19 PASS  battery node 1: 3S Li-Ion
-14:02:27 PASS  direction node 1: inverted
-14:03:02 PASS  identify node 1: pole pairs 11; R 2.846 ohm; L 0.230 mH; Kv 132.2 rpm/V (…)
-14:03:40 PASS  align node 1: zero angle 2.4904 rad
-14:05:31 PASS  cogging node 1: … coverage 100%, agreement 96%
-14:06:20 PASS  test node 1: Auto test 21 passed
-14:07:05 PASS  test: Both motors test 14 passed: …
-14:07:20 PASS  verify node 1: 3S Li-Ion, invert 1, 11 pole pairs, R 2.846 ohm, …
-14:07:21 report: provision-reports/SBR-03-20261212-140205.md (transcript …log)
+01:02:53 bench supply: current limit 0.20 A -> 1.0 A for this run (restored at the end)
+01:02:53 bench supply: switching on
+01:02:55 bench supply: 11.40 V, 0.078 A
+01:02:56 PASS  check node 1: MiniFOC Mk2, firmware 1.12.1, CAN bootloader v1, board ID 2
+01:02:58 PASS  check node 2: MiniFOC Mk2, firmware 1.12.1, CAN bootloader v1, board ID 2
+01:02:59 PASS  battery node 1: 3S Li-Ion
+01:03:00 PASS  battery node 2: 3S Li-Ion
+01:03:01 PASS  direction node 1: inverted
+01:03:02 PASS  direction node 2: normal
+01:03:26 PASS  identify node 1: 11 pole pairs, R 2.802 ohm, L 0.236 mH, Kv 130.1 rpm/V (current loop from R and L: P 0.118 V/A, I 1401.1 V/(A s); current limit 2.00 A (unchanged))
+01:03:46 PASS  identify node 2: 11 pole pairs, R 2.794 ohm, L 0.236 mH, Kv 129.5 rpm/V (current loop from R and L: P 0.118 V/A, I 1397.0 V/(A s); current limit 2.00 A (unchanged))
+01:04:06 PASS  align node 1: zero angle 2.4333 rad
+01:04:23 PASS  align node 2: zero angle 3.0814 rad
+01:05:25 PASS  cogging node 1: table 0.096 A peak-to-peak, friction 0.020 A; coverage 100 %, forward/backward agreement 96 %, noise left out 19.5 mA
+01:06:27 PASS  cogging node 2: table 0.100 A peak-to-peak, friction 0.020 A; coverage 100 %, forward/backward agreement 97 %, noise left out 18 mA
+01:06:49 PASS  test node 1: Auto test 21 passed
+01:07:15 PASS  test node 2: Auto test 21 passed
+01:07:35 PASS  test: Both motors test 14 passed: node 1 at 0.3 A: 133.6 rad/s, input 0.120 A, supply 11.34 V, FOC loop 15625 Hz | node 2 at 0.3 A: 133.1 rad/s, input 0.111 A, supply 11.34 V, FOC loop 16129 Hz | node 1 at -0.3 A: -134.2 rad/s, input 0.125 A, supply 11.34 V, FOC loop 15873 Hz | node 2 at -0.3 A: -136.3 rad/s, input 0.115 A, supply 11.34 V, FOC loop 16129 Hz
+01:07:44 PASS  verify node 1: 3S Li-Ion, invert 1, 11 pole pairs, R 2.8022 ohm, L 0.2364 mH, Kv 130.10, aligned 1, anti-cogging on
+01:07:45 PASS  verify node 2: 3S Li-Ion, invert 0, 11 pole pairs, R 2.7941 ohm, L 0.2357 mH, Kv 129.49, aligned 1, anti-cogging on
+01:07:45 bench supply: current limit back to 0.20 A
+01:07:45 bench supply: off
+01:07:45 report: provision-reports/SBR-bench-20261212-010252.md (transcript provision-reports/SBR-bench-20261212-010252.log)
 ```
 
 It stops at the first failure, switches the supply off again, writes the report and exits with code 1. Fix the cause, then run only the remaining steps with `--steps`:
@@ -97,7 +110,7 @@ python tools/provisioning/provision.py --robot SBR-03 --steps cogging,test,verif
 
 ### Expected values (SBR Mk2, MiniFOC Mk2 with iFlight GM3506-class motors, 3S Li-Ion)
 
-These are from the first robot (December 2026). A new robot with the same motors should land close to them:
+These are from the first robot (December 2026). A second run on the same robot measured R, L and Kv within 3 % of these, so the identification is repeatable. A new robot with the same motors should land close to them:
 
 | | Node 1 (left) | Node 2 (right) | Concern if |
 |---|---|---|---|
@@ -129,8 +142,7 @@ The zero angle differs from board to board and only shows that the alignment is 
 | `node N: no settings report` / `no status received` | Board unpowered, CAN not wired or not terminated, or the board has no node ID yet (step 1) |
 | `node N reports node ID M` | The board has a different ID: give it the right one over USB (`usb_console.py "set node N" save`) |
 | `bench supply not used (…)` | The supply isn't connected, or `pyserial` is missing. Power the boards yourself, or fix the connection |
-| `bench supply current limit is 0.20 A …` (exit 2) | Raise the supply's current limit to 1 A on its front panel, or `python psu.py set 11.4 1.0` |
-| Identification fails with "inconsistent readings: current sense?", and the log shows the battery going LOW / CRITICAL | The supply sagged: its current limit is too low, or the battery is flat |
+| Identification fails with "inconsistent readings: current sense?", and the log shows the battery going LOW / CRITICAL | The supply sagged: its current limit is too low (with `--no-psu` the script can't raise it), or the battery is flat |
 | `Start FOC failed` | Battery flags (supply below the low threshold for the cells set): check the supply voltage. A driver fault: check the motor wiring |
 | Motor identification fails | The wheel wasn't free, or FOC had already run since boot (the script reboots first, so this means the reboot did not happen) |
 | Auto test: "spins in the expected direction" fails | The invert setting is wrong for that node |
