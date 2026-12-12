@@ -115,7 +115,7 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `cog refine [kp kd speed]` | Measure again with the table applied and add what is left |
 | `cog abort` / `cog clear` | Stop a calibration / forget the table |
 | `cog dump` | Print the table (and the last calibration's forward and backward curves) as CSV. Over CAN: `COG_READ` / `COG_INFO` |
-| `tone <Hz> [ms] [vol%] [square] [q]` | Play a note through the motor (FOC running; defaults 500 ms, 50 %, sine, d axis; `q`: on the q axis, louder). `tone stop` silences it. See [Sound](#sound-firmware-113) |
+| `tone <Hz> [ms] [vol%] [square] [q] [lights]` | Play a note through the motor (FOC running; defaults 500 ms, 50 %, sine, d axis; `q`: on the q axis, louder; `lights`: the RGB LEDs show it, and volume 0 lights them without sound or FOC). `tone stop` silences it. See [Sound](#sound-firmware-113) |
 | `save` | Stop the motor, write settings to flash, verify and reboot |
 | `revert` | Discard unsaved changes |
 | `start` | Start FOC from the console (bench use; normally sent over CAN) |
@@ -272,6 +272,7 @@ A board can play notes through its motor while FOC runs. The note is an audio-fr
 - **Volume:** 100 % is 4 V (`SOUND_MAX_VOLTS` in `src/sound.h`), and never more than the current limit × phase resistance. On the SBR Mk2 (GM3506, 11.4 V), the q axis at 30 % was loud enough and full volume shook too much. Long loud tunes warm the motor.
 - **Timing:** one note at a time, replacing the one before. Each note ends by itself, with 2 ms attack and 6 ms release ramps, so notes don't click. The host does the timing (one CAN frame per note), so the boards of a robot play together.
 - **Not played:** without FOC running, or during an anti-cogging calibration. A note is also silenced when FOC stops.
+- **Lights:** with `SOUND_LIGHTS` (wave `| 0x20`, `tone … lights`) the RGB LEDs show the notes, see [RGB LEDs and music](#rgb-leds-and-music-firmware-113).
 - **Cost:** silent, one flag test per FOC loop (no measurable change). Playing, about 1 µs per loop: on a MiniFOC Mk2, 15.15 kHz silent and 14.93 kHz while a note plays.
 - **Build switch:** `-D SOUND=0` leaves it out, saving about 1.4 KB of flash. `CMD_SOUND` is then NACKed, `CAP_SOUND` is clear, and `tone` says it isn't built.
 
@@ -319,6 +320,7 @@ Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the boar
 | Amber, slow blink | Battery LOW: FOC won't start |
 | Magenta, slow blink | Battery MISMATCH: above full charge, check the cell count and type |
 | Magenta, breathing | Anti-cogging calibration running |
+| The note's colour | Music with `SOUND_LIGHTS`, see below |
 | Green | FOC running, current commands arriving |
 | Amber | FOC running, but no current command for `COMMAND_TIMEOUT_MS` (0 A applied) |
 | Green, breathing | Idle, waiting for `CMD_START_FOC` |
@@ -326,6 +328,17 @@ Boards with RGB LEDs (the MiniFOC Mk2's two WS2812B-2020s, `RGB_LED` in the boar
 | Blue, fast blink | Unconfigured: set a node ID and save |
 
 The bits go out by DMA into a timer's compare register (TIM2 channel 4 on PA3; DMA1 channel 6), so sending takes no CPU time and no interrupts. The colours are worked out every `RGB_LED_UPDATE_MS` (20 ms); the frame is sent again and again, back to back (every ~0.4 ms), even when nothing changed, because the 3.3 V data line into the 5 V LEDs is below their input threshold (0.7 x VDD = 3.5 V) and now and then a frame is read wrongly: resent, a bad frame lasts 0.4 ms instead of showing as a flash. (A board revision should drive the data line at 5 V, e.g. a 74AHCT1G125 buffer, or power the first LED through a diode.) On a MiniFOC Mk2 running FOC, the loop rate is the same with the LEDs as without them (15,625 Hz with firmware 1.10; 15.4–16.1 kHz without the LEDs). `RGB_LED_BRIGHTNESS` scales every colour. `led test` checks the LEDs by eye.
+
+#### RGB LEDs and music (firmware 1.13)
+
+Notes sent with `SOUND_LIGHTS` (`CMD_SOUND` wave `| 0x20`, `tone … lights`; the [music player](../Firmware/tools/sound/README.md) sets it) light the LEDs with the music. The colour comes from the note on the same frame, so the light can't drift from the sound:
+
+- **Colour:** the note's pitch class round the colour wheel, 30° per semitone: C red, D yellow, E green, F♯ cyan, G♯ blue, A♯ magenta. Octaves share a colour.
+- **Brightness:** full as the note starts, dimming to about a third over `RGB_LED_MUSIC_DECAY_MS` (400 ms), then fading to dark over `RGB_LED_MUSIC_FADE_MS` (150 ms) when it ends. Dark in rests. A new note updates the LEDs at once rather than at the next 20 ms step.
+- **Back to the status** `RGB_LED_MUSIC_HOLD_MS` (1 s) after the last note ends, or at once on `SOUND_STOP`, or when FOC stops. A note without the flag also gives the LEDs back to the status.
+- **Warnings first:** a driver fault, battery problems and an anti-cogging calibration still show over the music.
+- **Lights only:** a note at volume 0 lights the LEDs without any sound, and doesn't need FOC running.
+- **Cost:** none in the FOC loop. The colour is worked out in `loop()` with the rest of the LED state, and a silent note skips the sound path. On a MiniFOC Mk2 running FOC with a light note every 150 ms: 15,152 Hz (66 µs), the same as without. About 150 B of flash.
 
 ## Configuration (`Firmware/include/motor_config.h`)
 

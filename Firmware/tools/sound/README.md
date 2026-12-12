@@ -1,6 +1,6 @@
 # Motor music
 
-Play tunes and MIDI files through the motors. Each board plays one note at a time, so each motor is one voice: a two-wheeled robot plays a melody and a bass line. The notes go over CAN with `CMD_SOUND` (firmware 1.13, protocol 12). One 8-byte frame per note is sent when the note starts, and the board ends the note itself. How the board makes the sound is described in the [firmware guide](../../../docs/firmware.md#sound-firmware-113). The frame format is in the [CAN protocol](../../../docs/can-protocol.md#sound-cmd_sound-protocol-12).
+Play tunes and MIDI files through the motors. Each board plays one note at a time, so each motor is one voice: a two-wheeled robot plays a melody and a bass line. The notes go over CAN with `CMD_SOUND` (firmware 1.13, protocol 12). One 8-byte frame per note is sent when the note starts, and the board ends the note itself. On boards with RGB LEDs (MiniFOC Mk2) the LEDs light with each note, in a colour from its pitch. How the board makes the sound is described in the [firmware guide](../../../docs/firmware.md#sound-firmware-113). The frame format is in the [CAN protocol](../../../docs/can-protocol.md#sound-cmd_sound-protocol-12).
 
 | File | Purpose |
 |---|---|
@@ -23,6 +23,7 @@ Requirements:
   - The q axis is louder: a tiny torque shakes the whole wheel. At 100 % it vibrated far too much.
   - The d axis is quieter (only the windings sound) and makes no torque. It's the choice while the robot balances, if the IMU picks up the vibration.
 - **Heat:** long loud tunes warm the motors.
+- **Lights:** on by default. The colour follows the pitch (C red, D yellow, E green, F♯ cyan, G♯ blue, A♯ magenta), flashes as each note starts and fades as it ends; the LEDs show the status again a second after the music stops. See [RGB LEDs and music](../../../docs/firmware.md#rgb-leds-and-music-firmware-113).
 
 ## The window: `music_gui.py`
 
@@ -41,8 +42,10 @@ python music_gui.py --fake       # no adapter: try the window
 4. **Connect**, then **Start FOC**, then **▶ Play** (or Space). You can also:
    - drag the slider or click the piano roll to jump;
    - change the volume, wave and axis while it plays (they apply from the next note);
+   - untick **RGB LEDs light with the notes** to leave the LEDs showing the status.
    - change **Transpose** (semitones) or **Speed**; it keeps its place in the music.
-5. Problems show in the status bar, for example "node 1: FOC not running (Start FOC first)". Playback then pauses.
+5. **Lights only:** set the volume to 0. The LEDs play the music without a sound, and FOC needn't be started.
+6. Problems show in the status bar, for example "node 1: FOC not running (Start FOC first)". Playback then pauses.
 
 ## The command line: `play_notes.py`
 
@@ -58,7 +61,8 @@ python play_notes.py --tone 440 --duration 1   # one note on every node
 | Option | Default | Meaning |
 |---|---|---|
 | `--nodes` | `1 2` | Node IDs, one voice each (voice 1 = the top voice) |
-| `--volume` | 30 | 0–100 % |
+| `--volume` | 30 | 0–100 %. 0 = lights only: no sound, no FOC needed |
+| `--no-lights` | off | Leave the RGB LEDs showing the status (by default they light with the notes) |
 | `--axis` | `q` | `q`: louder (the wheel shakes); `d`: quieter, no torque |
 | `--wave` | `square` | `square` (louder, buzzy) or `sine` (softer) |
 | `--transpose` | 0 | Semitones up or down. Notes outside 20–5000 Hz are moved by octaves |
@@ -96,7 +100,7 @@ boards = player.Boards(bus, [1, 2])
 for n in boards.nodes:
     boards.start_foc(n)
 p = player.Player(boards)
-p.volume, p.wave = 30, player.wave_byte("square", "q")
+p.volume, p.wave = 30, player.wave_byte("square", "q")   # lights=False: LEDs keep the status
 p.load({1: voices[0], 2: voices[1]})
 p.play()        # p.pause(), p.seek(12.5), p.stop(), p.position(), p.duration
 ```

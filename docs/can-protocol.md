@@ -197,16 +197,17 @@ When it is done, the results are in the pending settings: read them with `CMD_GE
 
 #### Sound (`CMD_SOUND`, protocol 12)
 
-Plays notes through the motor while FOC runs (boards with `CAP_SOUND`). See [Sound](firmware.md#sound-firmware-113).
+Plays notes through the motor while FOC runs (boards with `CAP_SOUND`), and can light the RGB LEDs with them. See [Sound](firmware.md#sound-firmware-113).
 
 | op | Request | Does |
 |---|---|---|
 | 1 `SOUND_NOTE` | `[0x2C][1][frequency, 0.1 Hz units, uint16 BE][length ms, uint16 BE][volume %, 0–100][wave]` | Plays the note **now**, replacing the one playing. It ends by itself after its length. Frequency 0 is a rest (silence that ends the note playing); otherwise 20–5000 Hz |
-| 0 `SOUND_STOP` | `[0x2C][0]` | Silence at once |
+| 0 `SOUND_STOP` | `[0x2C][0]` | Silence at once; the RGB LEDs show the status again |
 
 - **Wave byte:** 0 = sine, 1 = square (louder, buzzy). Add `0x10` (`SOUND_Q_AXIS`) to play on the q axis. That is a small audio-frequency torque which shakes the whole wheel: louder, and it averages out, so the wheel doesn't turn. Without it, the note is on the d axis: no torque, only the windings sound.
-- **Volume:** 100 % is a 4 V amplitude, and never more than the board's current limit × phase resistance.
-- **Reply:** `[0x2C][op][status]`. Status 2 means a value out of range or a short frame, 5 that FOC isn't running, and 6 that an anti-cogging calibration is running. A build without sound NACKs the command.
+  Add `0x20` (`SOUND_LIGHTS`) to light the RGB LEDs with the note (boards without them ignore it): the colour is the note's pitch class, and it flashes as the note starts. See [RGB LEDs and music](firmware.md#rgb-leds-and-music-firmware-113).
+- **Volume:** 100 % is a 4 V amplitude, and never more than the board's current limit × phase resistance. A silent note (volume 0, or a rest) with `SOUND_LIGHTS` works without FOC: lights only.
+- **Reply:** `[0x2C][op][status]`. Status 2 means a value out of range or a short frame, 5 that FOC isn't running (for a note with sound), and 6 that an anti-cogging calibration is running. A build without sound NACKs the command.
 
 One board plays one note at a time. The host does the timing: it sends each note when it starts, so several boards play together, one voice each. The frame is 8 bytes, so it works on classic CAN. A note every 100 ms is about 0.1 % of the bus. See [`tools/sound`](../Firmware/tools/sound/README.md) for a player.
 

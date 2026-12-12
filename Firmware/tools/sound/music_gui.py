@@ -104,8 +104,11 @@ class App:
         self.volume_var = tk.IntVar(value=30)
         ttk.Scale(snd, from_=0, to=100, variable=self.volume_var, length=160,
                   command=lambda v: self.sound_changed()).grid(row=0, column=4)
-        self.volume_lbl = ttk.Label(snd, width=5)
+        self.volume_lbl = ttk.Label(snd, width=13)
         self.volume_lbl.grid(row=0, column=5, sticky="w")
+        self.lights_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(snd, text="RGB LEDs light with the notes", variable=self.lights_var,
+                        command=self.sound_changed).grid(row=0, column=6, columnspan=2, sticky="w", padx=(16, 0))
         ttk.Label(snd, text="Transpose:").grid(row=1, column=3, sticky="e", padx=(16, 0))
         self.transpose_var = tk.IntVar(value=0)
         ttk.Spinbox(snd, from_=-24, to=24, textvariable=self.transpose_var, width=5,
@@ -283,8 +286,9 @@ class App:
     # ------------------------------------------------------------ sound settings
     def sound_changed(self):
         self.player.volume = int(self.volume_var.get())
-        self.player.wave = player.wave_byte(self.wave_var.get(), self.axis_var.get())
-        self.volume_lbl.config(text=f"{self.player.volume} %")
+        self.player.wave = player.wave_byte(self.wave_var.get(), self.axis_var.get(), self.lights_var.get())
+        v = self.player.volume
+        self.volume_lbl.config(text=f"{v} %" if v else "0: lights only")
 
     # ------------------------------------------------------------ adapter
     def toggle_connect(self):

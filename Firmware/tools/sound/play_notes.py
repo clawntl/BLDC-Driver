@@ -13,9 +13,12 @@ a window with play / pause / seek, use music_gui.py.
   python play_notes.py song.mid --channels 1 2        only these MIDI channels
   python play_notes.py tune.txt                       a text tune (format in README.md)
   python play_notes.py --tone 440 --duration 1        one note (Hz, s)
+  python play_notes.py ode --volume 0                 lights only: no sound, no FOC needed
 
-FOC must be running on the boards (--start sends Start FOC first). The wheels
-don't turn, but lift them anyway: Start FOC may align the sensor.
+The RGB LEDs (MiniFOC Mk2) light with each note, its colour from the pitch
+(--no-lights: they keep showing the status). FOC must be running on the boards
+for sound (--start sends Start FOC first). The wheels don't turn, but lift them
+anyway: Start FOC may align the sensor.
 
 Adapter: the CANable 2.5 firmware's Candlelight interface (e.g. WeAct USB2CANFD,
 default), or any python-can interface (--backend python-can --interface ...
@@ -37,10 +40,12 @@ def main():
     ap.add_argument("tune", nargs="?", help="built-in tune name, a .txt tune or a .mid file")
     ap.add_argument("--list", action="store_true", help="list the built-in tunes")
     ap.add_argument("--nodes", type=int, nargs="+", default=[1, 2], help="node IDs, one voice each (default 1 2)")
-    ap.add_argument("--volume", type=int, default=30, help="0-100 %% (default 30)")
+    ap.add_argument("--volume", type=int, default=30, help="0-100 %% (default 30; 0 = lights only, no FOC needed)")
     ap.add_argument("--wave", choices=list(player.WAVES), default="square", help="square (louder, default) or sine (softer)")
     ap.add_argument("--axis", choices=["q", "d"], default="q",
                     help="q: a tiny torque shakes the whole wheel (louder, default); d: only the windings buzz (quieter, no torque)")
+    ap.add_argument("--no-lights", action="store_true",
+                    help="leave the RGB LEDs showing the status (default: they light with the notes)")
     ap.add_argument("--transpose", type=int, default=0, help="semitones up (+) or down (-)")
     ap.add_argument("--speed", type=float, default=1.0, help="tempo factor (2 = twice as fast)")
     ap.add_argument("--channels", type=int, nargs="+", help="MIDI: only these channels (1-16); default all but drums (10)")
@@ -90,7 +95,7 @@ def main():
     bus = player.FakeBus() if a.fake else player.cantest.open_bus(a, player.cantest.settings_from_args(a))
     boards = player.Boards(bus, nodes)
     p = player.Player(boards)
-    p.volume, p.wave, p.gap = a.volume, player.wave_byte(a.wave, a.axis), gap
+    p.volume, p.wave, p.gap = a.volume, player.wave_byte(a.wave, a.axis, not a.no_lights), gap
     try:
         for n in nodes:
             text, sound = boards.info(n)

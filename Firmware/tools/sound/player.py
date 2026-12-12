@@ -19,14 +19,15 @@ CMD_START_FOC, CMD_GET_INFO, CMD_GET_BOARD_INFO, CMD_SOUND, CMD_NACK = 0x10, 0x2
 SOUND_STOP, SOUND_NOTE = 0, 1
 WAVES = {"square": 0x01, "sine": 0x00}
 Q_AXIS = 0x10                                   # added to the wave byte (SOUND_Q_AXIS)
+LIGHTS = 0x20                                   # added to the wave byte (SOUND_LIGHTS): the RGB LEDs show the notes
 CAP_SOUND = 1 << 4
-STATUS_TEXT = {0: "OK", 1: "unknown", 2: "bad value", 5: "FOC not running (Start FOC first)",
+STATUS_TEXT = {0: "OK", 1: "unknown", 2: "bad value", 5: "FOC not running (Start FOC first, or volume 0 for lights only)",
                6: "busy (anti-cogging calibration)"}
 MAX_NOTE_S = 65.535
 
 
-def wave_byte(wave, axis):
-    return WAVES[wave] | (Q_AXIS if axis == "q" else 0)
+def wave_byte(wave, axis, lights=True):
+    return WAVES[wave] | (Q_AXIS if axis == "q" else 0) | (LIGHTS if lights else 0)
 
 
 # ---------------------------------------------------------------- the adapter

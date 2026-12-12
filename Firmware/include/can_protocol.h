@@ -203,15 +203,17 @@ enum CAN_CMD : uint8_t {
     // on the q axis (a small torque that averages out: louder, the whole
     // wheel shakes). See src/sound.h.
     //   SOUND_NOTE: [0x2C][1][frequency, 0.1 Hz units, uint16 BE][duration ms, uint16 BE]
-    //               [volume %, 0-100][SoundWave | SOUND_Q_AXIS]
+    //               [volume %, 0-100][SoundWave | SOUND_Q_AXIS | SOUND_LIGHTS]
     //     Plays the note now, replacing the one playing; it ends by itself
     //     after its duration. Frequency 0 = a rest (silence, ends the note
     //     playing); otherwise 20-5000 Hz. One voice per board: the host times
-    //     the notes, so several boards play together.
-    //   SOUND_STOP: [0x2C][0] -> silence at once.
+    //     the notes, so several boards play together. With SOUND_LIGHTS the
+    //     RGB LEDs show the note (colour = pitch class); a silent note (volume
+    //     0, or a rest) then also works without FOC: lights only.
+    //   SOUND_STOP: [0x2C][0] -> silence at once; the LEDs show the status.
     // Reply: [0x2C][op][status]: CONFIG_ERR_BAD_VALUE (frequency, volume or
     // wave out of range, or a short frame), CONFIG_ERR_NOT_RUNNING (FOC not
-    // running), CONFIG_ERR_BUSY (anti-cogging calibration running). A build
+    // running, for a note with sound), CONFIG_ERR_BUSY (anti-cogging calibration running). A build
     // without sound (-D SOUND=0) NACKs it.
     CMD_SOUND = 0x2C,
 
@@ -324,6 +326,7 @@ enum SoundWave : uint8_t {
     SOUND_WAVE_SQUARE = 1, // louder, buzzy (chiptune)
 };
 #define SOUND_Q_AXIS 0x10      // added to the wave byte: play on the q axis
+#define SOUND_LIGHTS 0x20      // added to the wave byte: the RGB LEDs show the note
 
 // Status byte in configuration replies.
 enum ConfigStatus : uint8_t {

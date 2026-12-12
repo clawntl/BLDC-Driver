@@ -539,6 +539,8 @@ static void handleMotorId(const CANFDMessage &rxMsg) {
     sendFrame(frame, sizeof(frame), telemetryCanId());
 }
 
+static_assert(Sound::WAVE_Q_AXIS == SOUND_Q_AXIS && Sound::WAVE_LIGHTS == SOUND_LIGHTS, "sound.h and can_protocol.h agree");
+
 static void handleSound(const CANFDMessage &rxMsg) {
     const uint8_t op = rxMsg.len >= 2 ? rxMsg.data[1] : 0xFF;
     if (!Sound::kBuilt || op > SOUND_NOTE) { // not built (-D SOUND=0) / unknown op

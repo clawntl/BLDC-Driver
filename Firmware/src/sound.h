@@ -44,17 +44,31 @@ enum Wave : uint8_t { WAVE_SINE = 0, WAVE_SQUARE = 1 };
 // shakes the whole wheel (louder) instead of only the windings; it averages
 // out, so the wheel doesn't turn.
 constexpr uint8_t WAVE_Q_AXIS = 0x10;
+// Added to the wave: the RGB LEDs show the note (boards with RGB_LED; others
+// ignore it). The colour is the note's pitch class on a colour wheel (C red,
+// E yellow, G# cyan, ...); it flashes on the note's start and dims over its
+// length, fades out when it ends, and is dark in rests. The LEDs show the
+// status again RGB_LED_MUSIC_HOLD_MS after the last note, or at once on stop().
+// Battery and fault warnings still come first.
+constexpr uint8_t WAVE_LIGHTS = 0x20;
 
 enum class Result : uint8_t { Ok, BadValue, NotRunning, Busy };
 
 // Starts a note now, replacing the one playing. freqHz 0 = silence for the
 // duration (a rest); otherwise SOUND_FREQ_MIN_HZ..SOUND_FREQ_MAX_HZ.
-// volumePct 0-100, wave WAVE_* (| WAVE_Q_AXIS). Needs FOC running (NotRunning), and not
+// volumePct 0-100, wave WAVE_* (| WAVE_Q_AXIS, | WAVE_LIGHTS). Needs FOC running
+// (NotRunning), except a silent note (volume 0 or a rest: lights only), and not
 // during an anti-cogging calibration (Busy): it would disturb the measurement.
 Result play(float freqHz, uint16_t durationMs, uint8_t volumePct, uint8_t wave);
 
-// Silence at once (also when FOC stops).
+// Silence at once (also when FOC stops); the LEDs show the status again.
 void stop();
+
+// The LED colour for the music at millis() `nowMs` (0-255 per channel, before
+// RGB_LED_BRIGHTNESS), or false when the LEDs should show the status. `serial`
+// changes with every note, so the LEDs can be updated at once.
+bool lights(uint32_t nowMs, uint8_t &r, uint8_t &g, uint8_t &b);
+uint32_t lightSerial();
 
 bool playing();
 

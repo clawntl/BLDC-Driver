@@ -248,7 +248,7 @@ static void printHelp() {
     Serial.println("  cog [on|slots|off]      anti-cogging status / compensation (applies at once)");
     Serial.println("  cog cal|refine [kp kd speed]  measure it (FOC running, wheel free, ~55 s)");
     Serial.println("  cog abort|clear|dump    stop a calibration / forget the table / CSV");
-    Serial.println("  tone <Hz> [ms] [vol%] [square] [q]  a note through the motor (FOC running; q: louder) | tone stop");
+    Serial.println("  tone <Hz> [ms] [vol%] [square] [q] [lights]  a note through the motor (FOC running; q: louder; lights: RGB LEDs) | tone stop");
     Serial.println("  save                    write settings to flash and reboot (stops the motor)");
     Serial.println("  revert                  discard unsaved changes");
     Serial.println("  start                   start FOC (bench use; normally sent over CAN)");
@@ -416,11 +416,11 @@ static void cmdCog(char *args) {
     }
 }
 
-// tone <Hz> [ms] [vol%] [sine|square] [q] | tone stop
+// tone <Hz> [ms] [vol%] [sine|square] [q] [lights] | tone stop
 static void cmdTone(char *args) {
     if (!Sound::kBuilt) { Serial.println("Sound: not in this build (built with -D SOUND=0)"); return; }
     char *a = nextToken(args, " ");
-    if (!a) { Serial.println("usage: tone <Hz> [ms] [vol%] [sine|square] [q] | tone stop"); return; }
+    if (!a) { Serial.println("usage: tone <Hz> [ms] [vol%] [sine|square] [q] [lights] | tone stop"); return; }
     if (!strcasecmp(a, "stop")) { Sound::stop(); return; }
     float v[3] = { 0, 500, 50 };  // Hz, ms, %
     uint8_t wave = SOUND_WAVE_SINE;
@@ -428,9 +428,10 @@ static void cmdTone(char *args) {
         if (!strcasecmp(a, "square")) { wave |= SOUND_WAVE_SQUARE; continue; }
         if (!strcasecmp(a, "sine")) continue;
         if (!strcasecmp(a, "q")) { wave |= Sound::WAVE_Q_AXIS; continue; }
+        if (!strcasecmp(a, "lights")) { wave |= Sound::WAVE_LIGHTS; continue; }
         char *end = nullptr;
         const float x = parseFloat(a, &end);
-        if (end == a || *end || n > 2 || x < 0) { Serial.println("usage: tone <Hz> [ms] [vol%] [sine|square] [q] | tone stop"); return; }
+        if (end == a || *end || n > 2 || x < 0) { Serial.println("usage: tone <Hz> [ms] [vol%] [sine|square] [q] [lights] | tone stop"); return; }
         v[n++] = x;
     }
     const Sound::Result r = Sound::play(v[0], v[1] > 65535 ? 65535 : (uint16_t)v[1], v[2] > 255 ? 255 : (uint8_t)v[2], wave);
