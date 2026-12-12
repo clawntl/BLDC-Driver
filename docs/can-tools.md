@@ -33,30 +33,52 @@ To watch a bus that the robot's controller drives, don't tick **Send**. The card
 
 ## Settings
 
-**Settings…** on a motor card opens that board's settings:
+**Settings…** on a motor card opens that board's settings window. It reads everything when it opens; **Refresh** reads it again. Each row shows the setting's name, its value now, an input with units (a drop-down where there is a choice, such as the battery type) prefilled with the current value, **Set**, and when the change takes effect.
 
-| Group | Contents | Takes effect |
+| Section | Rows | Takes effect |
 |---|---|---|
-| Change | Node ID, invert, store or clear the FOC alignment | After **Save & reboot** |
-| Apply at once | **Set battery** (cells 2–5; type 0 LiPo, 1 LiHV, 2 Li-Ion; or type 3 = DC supply, 4 = not set: no battery checks), **Set current loop**, **Set anti-cogging**, **Anti-cogging calibration…** | At once; **Save & reboot** keeps them |
-| The motor | **Set current limit**, **Identify motor…** (FOC not started since boot; ~20 s, the wheel spins), **Set pole pairs**, R, L, Kv | **Save & reboot** keeps them (Identify motor… offers to save at the end); pole pairs from the next Start FOC, the current limit at once |
-| Runtime | Velocity telemetry interval | At once, back to 10 ms after a reset |
-| Firmware | **Update firmware…** (pick a `<board>-<version>.bin` update image; firmware 1.12 or a board in its CAN bootloader), **Leave bootloader** | The board restarts with the new firmware; its settings stay. See [Firmware update over CAN](firmware-update.md) |
+| Board | Node ID, direction | After **Save & reboot** |
+| | Battery (cells 2–5 and LiPo / LiHV / Li-Ion; or DC supply or not set: no battery checks), current limit | At once |
+| Motor | Pole pairs, phase resistance (Ω), phase inductance (mH), Kv (rpm/V) | From the next Start FOC. Changing the pole pairs also forgets the stored alignment |
+| Control | Current loop P (V/A), I (V/(A·s)) and filter (ms), anti-cogging off / on, velocity telemetry interval (ms) | At once; the telemetry interval goes back to 10 ms after a reset |
+| | FOC loop rate | Read only: measured while FOC runs |
+| Calibration | Sensor alignment: **Re-run…**, **Store this boot's**, **Clear** | After **Save & reboot** |
+| | Motor identification: **Identify…** (FOC not started since boot; ~20 s, the wheel spins), **Abort** | It offers to save at the end |
+| | Anti-cogging table: **Calibrate…** (first or refine), **Abort**, **Clear table** | It offers to save at the end |
 
-**Refresh** reads the active and pending settings and every parameter. **Revert** discards unsaved changes, and **Re-run alignment…** walks you through aligning again. If the node ID changed, **Save & reboot** makes the card follow the board to its new ID.
+The top row has **Save & reboot**, **Revert changes**, **Reboot**, **Refresh**, and shows whether the board has unsaved changes. Settings that apply at once are lost at the next reset unless they are saved. If the node ID changed, **Save & reboot** makes the card follow the board to its new ID. Long jobs show a progress bar at the bottom.
 
-A board that has never been configured has CAN switched off, so give it its first node ID over USB serial (see the [firmware guide](firmware.md#first-time-setup)). Never give two boards on one bus the same node ID: their frames can't be told apart, and only USB serial can fix it. **Set node** refuses an ID that is already on the bus.
+A board that has never been configured has CAN switched off, so give it its first node ID over USB serial (see the [firmware guide](firmware.md#first-time-setup)). Never give two boards on one bus the same node ID: their frames can't be told apart, and only USB serial can fix it. **Set** on the node ID refuses an ID that is already on the bus.
+
+## Firmware
+
+**Firmware…** on a motor card opens the board's firmware window: its board, firmware and CAN bootloader versions, and whether it runs its firmware or waits in its bootloader (**Check** reads them again). **Choose image and update…** installs a `<board>-<version>.bin` update image (firmware 1.12, or a board in its CAN bootloader) with a progress bar. The board restarts with the new firmware and keeps its settings. **Leave bootloader** starts the firmware of a board that waits in its bootloader. See [Firmware update over CAN](firmware-update.md).
 
 ## Test station (command line)
 
-Sequences can also be started from the command line (`--sequence`; with `--exit` CAN Bench closes when it ends), which is handy at a test station. The window still opens, and sequences that move the motor first ask in a dialog. The exit code is 0 when every check passed:
+Sequences and single commands can also be run from the command line, which is handy at a test station and for scripts. The window still opens. Sequences that move the motor ask first in a dialog, unless `--yes` is given. With `--exit`, CAN Bench closes when the run ends. The exit code is 0 when every check passed, 1 when one failed, and 2 for a setup error (an unknown name or argument, the adapter not open after 5 s, the node not heard).
 
 ```bash
 can-bench --profile Firmware/tools/can-bench/bldc-driver.toml --open --sequence "Auto test" --node 1 --exit
+can-bench --profile … --open --sequence "Set battery" --node 1 --arg cells=3 --arg battery_type=Li-Ion --exit --yes
+can-bench --profile … --open --command "Set invert" --node 1 --arg invert=1 --exit
+can-bench --profile … --open --sequence "Settings report" --node 2 --exit
 ```
 
+`--arg NAME=VALUE` (repeat it for each argument) takes a number in the units shown in the Settings window, or a drop-down's text. `--command` sends one command and passes if the board accepts it.
+
+Sequences made for scripts:
+
+| Sequence | What it does |
+|---|---|
+| **Settings report** | Logs everything the board has stored, in words, then one `SETTINGS node=1 model="…" firmware=1.12.1 … anti_cogging="on"` line of `key=value` pairs (see the [provisioning reference](../Firmware/tools/provisioning/README.md#the-settings-line)) |
+| **Both motors test** | Reboots the nodes of both motor cards, starts them together, drives both at +0.3 A and −0.3 A, and checks the start, the speed, the FOC loop rate (above 10 kHz), faults and the battery flags. The motors spin |
+| **Auto test**, **Identify motor**, **Anti-cogging calibration**, **Re-run alignment**, **Save & reboot**, **Update firmware** | As on the buttons |
+
+To set up a whole robot in one go (battery, direction, identification, alignment, anti-cogging, tests and a report), use [provisioning](provisioning.md), which runs these for you.
+
 > [!NOTE]
-> **Auto test** also sends current to the board's partner node (the other half of its current frame: 1/2, 3/4, …) to check that the board ignores it. Don't have that partner on the bus while it runs.
+> **Auto test** also sends current to the board's partner node (the other half of its current frame: 1/2, 3/4, …) to check that the board ignores it. If the partner is on the bus with FOC started, its motor spins too, so reboot it first (or stop FOC on it).
 
 ## Editing the profile
 

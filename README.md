@@ -44,6 +44,7 @@ Each board page covers its features, pin mapping, connectors, jumpers and manufa
 | [`Firmware/`](Firmware) | PlatformIO firmware for every board: the CAN motor driver and a bench-test build |
 | [`Firmware/boards/<board>/`](Firmware/boards) | Each board's pins, parts and build environments |
 | [`Firmware/tools/can-bench/`](Firmware/tools/can-bench) | Device profile for [CAN Bench](https://github.com/clawntl/can-bench), the PC tool that drives, tests and configures boards over CAN |
+| [`Firmware/tools/provisioning/`](Firmware/tools/provisioning) | Scripts that set up and test a new robot's boards over CAN, the bench power supply control and a USB console helper |
 | [`Firmware/tools/archive/`](Firmware/tools/archive) | The earlier Python CAN test tools (protocol 4, no longer updated) |
 | [`docs/`](docs) | Documentation (see below) |
 
@@ -58,6 +59,7 @@ Folders are named after the board and revision (`bldc_driver_v02`, `minifoc_mk2`
 - **[CAN protocol](docs/can-protocol.md)**: message IDs, frame formats, status and error codes, protocol versions, plus an example host program.
 - **[Firmware update over CAN](docs/firmware-update.md)**: the CAN bootloader, flash layout, update images and protocol, and the updater for the robot's controller.
 - **[CAN tools](docs/can-tools.md)**: driving, testing, monitoring and configuring boards over CAN from a PC with CAN Bench and this project's device profile.
+- **[Provisioning](docs/provisioning.md)**: setting up a new robot's boards in one run (battery, direction, motor identification, alignment, anti-cogging, tests and a report), with the [tools reference](Firmware/tools/provisioning/README.md).
 
 ## Quick start
 

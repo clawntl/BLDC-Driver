@@ -22,6 +22,13 @@ inside `loopFOC()`/`move()` must not slow it down:
 `~/.platformio/penv/Scripts/pio.exe run -e minifoc_mk2` (or `-e bldc_driver_v02`) in `Firmware/`.
 Build both boards before committing a change to shared code.
 
+## Provisioning a robot
+
+`Firmware/tools/provisioning/`: `provision.py` (configure, calibrate and test every board over CAN
+through CAN Bench, with a report), `psu.py` (WeAct bench supply) and `usb_console.py`. Read its
+`README.md` before running them: the motors spin, never run WeAct's `com_pdpower.py`, and don't
+save or reset the supply. Procedure: `docs/provisioning.md`.
+
 ## Workflow
 
 New features go on a branch, are tested on hardware, then merged into `main` with the user's OK.

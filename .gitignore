@@ -12,3 +12,6 @@ _autosave-*
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# provisioning reports (kept with each robot's records, not in git)
+provision-reports/
