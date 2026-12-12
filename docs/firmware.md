@@ -48,7 +48,7 @@ To use an ST-Link on the SWD header instead, switch to `upload_protocol = stlink
 
 **What a USB upload writes (firmware 1.12).** The firmware sits after a 4 KB CAN bootloader (see [Flash layout](#flash-layout)). Each build writes `.pio/build/<env>/<env>-<version>-full.bin` (bootloader and firmware), and `-t upload` writes that file at `0x08000000`, so a USB upload always installs the bootloader too. PlatformIO's log still says "Uploading firmware.bin"; the next line names the image actually sent. dfu-util ends with "Error during download get_status" because the board restarts as soon as the image is written; `scripts/dfu_upload.py` takes "File downloaded successfully" as the result, so Upload reports SUCCESS. Don't flash `firmware.bin` on its own: it is linked for `0x08001000`. With another tool (`dfu-util`, STM32CubeProgrammer), flash the `-full.bin` at `0x08000000`.
 
-**Over CAN (firmware 1.12).** Once a board has the CAN bootloader, it can be updated over the bus with `<env>-<version>.bin` (the update image), from CAN Bench (**Update firmware…**) or from the robot's controller. See [Firmware update over CAN](firmware-update.md).
+**Over CAN (firmware 1.12).** Once a board has the CAN bootloader, it can be updated over the bus with `<env>-<version>.bin` (the update image), from CAN Bench (**Firmware…** on a motor card) or from the robot's controller. See [Firmware update over CAN](firmware-update.md).
 
 > [!NOTE]
 > A DFU upload erases only the flash pages it writes, so the saved board settings survive a reflash. A **full-chip erase** (for example from STM32CubeProgrammer) wipes them, and the board then comes back up unconfigured.

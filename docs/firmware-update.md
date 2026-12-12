@@ -2,7 +2,7 @@
 
 From firmware 1.12 (protocol 11), a board can be updated over the CAN bus, classic or CAN FD, without USB. A small **CAN bootloader** in the first 4 KB of flash takes the new image from a host:
 
-- CAN Bench: **Update firmware…** on the Settings card;
+- CAN Bench: **Firmware…** on a motor card;
 - the robot's controller (ESP32-S3 / S31): `Firmware/tools/can-update`, for example with a file uploaded to its web page;
 - your own code, using the protocol below.
 
@@ -134,10 +134,10 @@ Update several boards one after another: a board in its bootloader doesn't drive
 
 ## CAN Bench
 
-The BLDC-Driver profile (protocol 11) has **Update firmware…** on the Settings card:
-- It asks for the image, checks it against the board and asks to confirm.
-- It runs the update and shows the progress in the log.
-- It retries a failed block up to 3 times.
+**Firmware…** on a motor card opens the board's firmware window. It shows the board, its firmware and CAN bootloader versions, and whether it is running its firmware or waiting in its bootloader. **Choose image and update…**:
+- asks for the image, checks it against the board and asks to confirm;
+- runs the update, with a progress bar;
+- retries a failed block up to 3 times.
 
 It works with the board in its firmware or already in its bootloader, so it can also finish an interrupted update. **Leave bootloader** starts the firmware of a board that is waiting in its bootloader.
 
@@ -146,6 +146,8 @@ From the command line:
 ```
 can-bench --profile bldc-driver.toml --open --sequence "Update firmware" --node 1 --file minifoc_mk2-1.12.0.bin --yes --exit
 ```
+
+To update every board of a robot as part of provisioning, see [Provisioning](provisioning.md) (`provision.py --firmware`).
 
 ## The controller (ESP32)
 
