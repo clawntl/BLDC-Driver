@@ -2,7 +2,7 @@
 
 These files are the Python sample application for the CANable 2.5 firmware, from [our fork](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight) of ElmüSoft's firmware (the firmware CAN Bench uses). They're bundled here so that `cantest.py`, `cantest_gui.py` and `../../sound/play_notes.py` work without any extra setup.
 
-- **Source:** [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight), folder `Samples/Python/Source`, branch `claude/python-newer-firmware` (commit `b332a99`), based on ElmüSoft's [original](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight).
+- **Source:** [clawntl/CANable-2.5-firmware-Slcan-and-Candlelight](https://github.com/clawntl/CANable-2.5-firmware-Slcan-and-Candlelight), folder `Samples/Python/Source`, branch `main` (commit `77c878f`), based on ElmüSoft's [original](https://github.com/Elmue/CANable-2.5-firmware-Slcan-and-Candlelight).
 - **License:** BSD 3-Clause, Copyright ElmüSoft. See [License.txt](License.txt). This license applies to the files in this folder only. The rest of the BLDC-Driver repository is AGPL-3.0.
 - **Changes:** none. The files are as published in the fork. Only their line endings may differ.
 
