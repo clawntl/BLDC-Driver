@@ -15,3 +15,7 @@ desktop.ini
 
 # provisioning reports (kept with each robot's records, not in git)
 provision-reports/
+
+# Python
+__pycache__/
+*.pyc

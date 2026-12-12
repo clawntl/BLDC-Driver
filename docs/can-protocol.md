@@ -19,6 +19,7 @@ The protocol version is reported by `CMD_GET_INFO`, separately from the firmware
 | 9 | 1.9 | CAN FD: the board answers in the format the host uses, up to FD with bit-rate switch at 5 Mbit/s (`CAP_CAN_FD`) |
 | 10 | 1.11 | The motor: identification (`CMD_MOTOR_ID`) and its parameters (`PARAM_POLE_PAIRS` … `PARAM_CURRENT_LIMIT`); battery type 3 = DC supply and 4 = not set (the new default) |
 | 11 | 1.12 | Firmware update over CAN: `CMD_FW_UPDATE` and the CAN bootloader (`BL_*`, driver state 4 = `BOOTLOADER`), `CAP_CAN_UPDATE`; the bootloader version in `CMD_GET_INFO` byte 6, the board ID in `CMD_GET_BOARD_INFO` page 0 byte 7. See [Firmware update over CAN](firmware-update.md) |
+| 12 | 1.13 | Notes played through the motor: `CMD_SOUND`, `CAP_SOUND` |
 
 ## Basics
 
@@ -100,6 +101,7 @@ These are sent on the board's command ID (`0x021` or `0x022`). The reply comes b
 | `0x29` | `CMD_COGGING` (protocol 7) | `[0x29][op]` | see [Anti-cogging](#anti-cogging-cmd_cogging-protocol-7) |
 | `0x2A` | `CMD_MOTOR_ID` (protocol 10) | `[0x2A][op]` | see [Motor identification](#motor-identification-cmd_motor_id-protocol-10) |
 | `0x2B` | `CMD_FW_UPDATE` (protocol 11) | `[0x2B][0xB0][0x07]` | `[0x2B][status]`, then (if OK) the board stops the motor and restarts in its CAN bootloader. 1 = no CAN bootloader, 2 = wrong key bytes. See [Firmware update over CAN](firmware-update.md) |
+| `0x2C` | `CMD_SOUND` (protocol 12) | `[0x2C][op]…` | see [Sound](#sound-cmd_sound-protocol-12) |
 | `0x50`–`0x55` | `BL_*` (protocol 11) | | Answered only by the CAN bootloader; the firmware NACKs them. See [Firmware update over CAN](firmware-update.md#protocol) |
 | | any other | | `[0xFE][command][1]` (`CMD_NACK`: not understood) |
 
@@ -193,6 +195,22 @@ Reply: `[0x2A][op][status][step][progress % or failure]`.
 
 When it is done, the results are in the pending settings: read them with `CMD_GET_PARAM` (`0x26`–`0x29`), and the current loop it set (`0x20`, `0x21`). `CMD_SAVE` keeps them. `CMD_GET_CONFIG` shows whether the stored alignment was cleared (another motor). `CMD_START_FOC` is refused (reply 0) while an identification runs. Current commands are ignored during it.
 
+#### Sound (`CMD_SOUND`, protocol 12)
+
+Plays notes through the motor while FOC runs (boards with `CAP_SOUND`), and can light the RGB LEDs with them. See [Sound](firmware.md#sound-firmware-113).
+
+| op | Request | Does |
+|---|---|---|
+| 1 `SOUND_NOTE` | `[0x2C][1][frequency, 0.1 Hz units, uint16 BE][length ms, uint16 BE][volume %, 0–100][wave]` | Plays the note **now**, replacing the one playing. It ends by itself after its length. Frequency 0 is a rest (silence that ends the note playing); otherwise 20–5000 Hz |
+| 0 `SOUND_STOP` | `[0x2C][0]` | Silence at once; the RGB LEDs show the status again |
+
+- **Wave byte:** 0 = sine, 1 = square (louder, buzzy). Add `0x10` (`SOUND_Q_AXIS`) to play on the q axis. That is a small audio-frequency torque which shakes the whole wheel: louder, and it averages out, so the wheel doesn't turn. Without it, the note is on the d axis: no torque, only the windings sound.
+  Add `0x20` (`SOUND_LIGHTS`) to light the RGB LEDs with the note (boards without them ignore it): the colour is the note's pitch class, and it flashes as the note starts. See [RGB LEDs and music](firmware.md#rgb-leds-and-music-firmware-113).
+- **Volume:** 100 % is a 4 V amplitude, and never more than the board's current limit × phase resistance. A silent note (volume 0, or a rest) with `SOUND_LIGHTS` works without FOC: lights only.
+- **Reply:** `[0x2C][op][status]`. Status 2 means a value out of range or a short frame, 5 that FOC isn't running (for a note with sound), and 6 that an anti-cogging calibration is running. A build without sound NACKs the command.
+
+One board plays one note at a time. The host does the timing: it sends each note when it starts, so several boards play together, one voice each. The frame is 8 bytes, so it works on classic CAN. A note every 100 ms is about 0.1 % of the bus. See [`tools/sound`](../Firmware/tools/sound/README.md) for a player.
+
 ## Driver → host
 
 All frames are sent on the board's telemetry ID.
@@ -253,6 +271,7 @@ Capability bits:
 | 1 | `CAP_MEASURES_INPUT_CURRENT` | The heartbeat carries the input current (bytes 5–6) |
 | 2 | `CAP_CAN_FD` | The board answers CAN FD frames in kind, with bit-rate switch at 5 Mbit/s ([CAN FD](#can-fd-protocol-9)) |
 | 3 | `CAP_CAN_UPDATE` | The board has the CAN bootloader: `CMD_FW_UPDATE` works ([Firmware update over CAN](firmware-update.md)) |
+| 4 | `CAP_SOUND` | The board plays notes: `CMD_SOUND` works ([Sound](#sound-cmd_sound-protocol-12)) |
 
 New bits are added when a board gains something a host can use. A host should ignore bits it doesn't know. It should decide what to expect from the capability bits, never from the model name. Firmware before protocol 4 answers `CMD_GET_BOARD_INFO` with a NACK.
 

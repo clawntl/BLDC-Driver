@@ -16,6 +16,7 @@
 #include "cogging.h"
 #include "battery.h"
 #include "motor_id.h"
+#include "sound.h"
 
 #include <IWatchdog.h>
 #include <cmath>
@@ -538,6 +539,34 @@ static void handleMotorId(const CANFDMessage &rxMsg) {
     sendFrame(frame, sizeof(frame), telemetryCanId());
 }
 
+static_assert(Sound::WAVE_Q_AXIS == SOUND_Q_AXIS && Sound::WAVE_LIGHTS == SOUND_LIGHTS, "sound.h and can_protocol.h agree");
+
+static void handleSound(const CANFDMessage &rxMsg) {
+    const uint8_t op = rxMsg.len >= 2 ? rxMsg.data[1] : 0xFF;
+    if (!Sound::kBuilt || op > SOUND_NOTE) { // not built (-D SOUND=0) / unknown op
+        const uint8_t nack[3] = { CMD_NACK, CMD_SOUND, CONFIG_ERR_UNKNOWN };
+        sendFrame(nack, sizeof(nack), telemetryCanId());
+        return;
+    }
+    uint8_t status = CONFIG_OK;
+    if (op == SOUND_STOP) {
+        Sound::stop();
+    } else if (rxMsg.len < 8) {
+        status = CONFIG_ERR_BAD_VALUE;
+    } else {
+        const uint16_t tenthsHz = (uint16_t)(rxMsg.data[2] << 8 | rxMsg.data[3]);
+        const uint16_t ms = (uint16_t)(rxMsg.data[4] << 8 | rxMsg.data[5]);
+        switch (Sound::play(tenthsHz * 0.1f, ms, rxMsg.data[6], rxMsg.data[7])) {
+            case Sound::Result::Ok:         break;
+            case Sound::Result::NotRunning: status = CONFIG_ERR_NOT_RUNNING; break;
+            case Sound::Result::Busy:       status = CONFIG_ERR_BUSY; break;
+            default:                        status = CONFIG_ERR_BAD_VALUE; break;
+        }
+    }
+    const uint8_t frame[3] = { CMD_SOUND, op, status };
+    sendFrame(frame, sizeof(frame), telemetryCanId());
+}
+
 static void handleCommandMessage(const CANFDMessage &rxMsg) {
     if (rxMsg.len < 1) return;
 
@@ -570,6 +599,9 @@ static void handleCommandMessage(const CANFDMessage &rxMsg) {
             break;
         case CMD_MOTOR_ID:
             handleMotorId(rxMsg);
+            break;
+        case CMD_SOUND:
+            handleSound(rxMsg);
             break;
         case CMD_SAVE:
             if (firmwareOverlapsSettings()) {

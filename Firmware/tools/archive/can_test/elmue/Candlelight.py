@@ -33,7 +33,7 @@
 
 # ===================================================================================
 
-# This class implements the new CANable 2.5 ElmüSoft protocol.
+# This class implements the new CANable 2.5 extended protocol.
 
 import sys
 import time
@@ -48,10 +48,10 @@ from Utils           import *
 if sys.platform == "win32": from OsLibrary_Windows import OsLibrary, NO_ERROR, eConsole
 else:                       from OsLibrary_Linux   import OsLibrary, NO_ERROR, eConsole
     
-# Adapt this to the latest available CANable 2.5 firmware version.
-# It shows an error to upload the latest firmware to the adapter.
-# The version number is BCD encoded (0x251218 = 18.dec.2025)
-MIN_FIRMWARE = 0x261001
+# The oldest CANable 2.5 firmware these classes work with: older firmware gets an error asking
+# for an update. Newer firmware is accepted. Raise this only when the protocol changes, not with
+# every release. The version number is BCD encoded (0x251218 = 18.dec.2025)
+MIN_FIRMWARE = 0x261119
 
 # must be equal to CAN_QUEUE_SIZE in buffer.h in the firmware
 CAN_QUEUE_SIZE = 64
@@ -91,11 +91,11 @@ class kRecvData:
         self.mb_RxBlob        = False
         self.ms64_OsTimestamp = 0
         self.mu8_RawBytes     = bytearray(0)
-        self.mk_RxFrame : Optional[kRxFrameElmue] = None
-        self.mk_TxEcho  : Optional[kTxEchoElmue]  = None
-        self.mk_Error   : Optional[kErrorElmue]   = None
-        self.mk_String  : Optional[kStringElmue]  = None
-        self.mk_Busload : Optional[kBusloadElmue] = None
+        self.mk_RxFrame : Optional[kRxFrameExt] = None
+        self.mk_TxEcho  : Optional[kTxEchoExt]  = None
+        self.mk_Error   : Optional[kErrorExt]   = None
+        self.mk_String  : Optional[kStringExt]  = None
+        self.mk_Busload : Optional[kBusloadExt] = None
     
 # Raised when the USB device has too many errors --> The caller must abort.
 class AbortError(Exception):
@@ -198,14 +198,14 @@ class Candlelight:
 
         # Reset() should always be the first command.
         # The device may still be open --> close it, which resets all variables in the firmware.
-        # And the CANable 2.5 firmware allows to set eDeviceFlags.ELM_DevFlagProtocolElmue which enables debug messages at the very beginnning.
+        # And the CANable 2.5 firmware allows to set eDeviceFlags.EXT_DevFlagProtocolExt which enables debug messages at the very beginnning.
         self.Reset()
 
         # GS_ReqGetCapabilities is a legacy command supported by all Candlelight's
         self._CtrlTransfer(eDirection.In, eUsbRequest.GS_ReqGetCapabilities, self.mu8_Channel, 
                            ctypes.byref(self.mk_Info.mk_Capability), ctypes.sizeof(kCapabilityClassic))
 
-        self.mk_Info.mb_IsElmueSoft =  (self.mk_Info.mk_Capability.feature & eDeviceFlags.ELM_DevFlagProtocolElmue) > 0
+        self.mk_Info.mb_IsExtended =  (self.mk_Info.mk_Capability.feature & eDeviceFlags.EXT_DevFlagProtocolExt) > 0
         self.mk_Info.mb_SupportsFD  = ((self.mk_Info.mk_Capability.feature & eDeviceFlags.GS_DevFlagCAN_FD)      > 0 and
                                        (self.mk_Info.mk_Capability.feature & eDeviceFlags.GS_DevFlagBitTimingFD) > 0)
 
@@ -221,27 +221,27 @@ class Candlelight:
         self.mi_Details.append(kDetail("Hardware Version", Utils.FormatBcdVersion(self.mk_Info.mk_DeviceVersion.hw_version_bcd)))
         self.mi_Details.append(kDetail("Firmware Version", Utils.FormatBcdVersion(self.mk_Info.mk_DeviceVersion.sw_version_bcd)))
 
-        if self.mk_Info.mb_IsElmueSoft:  # not BCD encoded
+        if self.mk_Info.mb_IsExtended:  # not BCD encoded
            self.mi_Details.append(kDetail("HAL Version", "%u.%u.%u" % (self.mk_Info.mk_DeviceVersion.hal_ver_high,
                                                                        self.mk_Info.mk_DeviceVersion.hal_ver_mid,
                                                                        self.mk_Info.mk_DeviceVersion.hal_ver_low)))
 
-        self.mi_Details.append(kDetail("Firmware Type",   "CANable 2.5" if self.mk_Info.mb_IsElmueSoft else "Legacy"))
+        self.mi_Details.append(kDetail("Firmware Type",   "CANable 2.5" if self.mk_Info.mb_IsExtended else "Legacy"))
         self.mi_Details.append(kDetail("Supports CAN FD", "Yes"         if self.mk_Info.mb_SupportsFD  else "No"))
 
-        if not self.mk_Info.mb_IsElmueSoft:
+        if not self.mk_Info.mb_IsExtended:
             self.mi_Details.append(kDetail("CAN Clock", "%u MHz" % (self.mk_Info.mk_Capability.fclk_can // 1000000)))
-            raise RuntimeError("This class supports only adapters with the CANable 2.5 firmware from ElmüSoft.")
+            raise RuntimeError("This class supports only adapters with the the CANable 2.5 firmware.")
 
-        # --------------- Here comes only ElmüSoft firmware ---------------
+        # --------------- Here comes only CANable 2.5 firmware ---------------
 
-        # ELM_ReqGetBoardInfo requires ElmüSoft firmware
-        self._CtrlTransfer(eDirection.In, eUsbRequest.ELM_ReqGetBoardInfo, self.mu8_Channel, 
+        # EXT_ReqGetBoardInfo requires CANable 2.5 firmware
+        self._CtrlTransfer(eDirection.In, eUsbRequest.EXT_ReqGetBoardInfo, self.mu8_Channel, 
                            ctypes.byref(self.mk_Info.mk_BoardInfo), ctypes.sizeof(kBoardInfo))
 
         # IsBootPinEnabled() cannot be called here because mb_InitDone must be set at the end of this function.
         u16_PinStatus = ctypes.c_uint16(0)
-        self._CtrlTransfer(eDirection.In, eUsbRequest.ELM_ReqGetPinStatus, ePinID.BOOT0, 
+        self._CtrlTransfer(eDirection.In, eUsbRequest.EXT_ReqGetPinStatus, ePinID.BOOT0, 
                            ctypes.byref(u16_PinStatus), ctypes.sizeof(u16_PinStatus))
 
         self.mi_Details.append(kDetail("Target Board", self.mk_Info.mk_BoardInfo.BoardName.decode("ascii")))
@@ -257,8 +257,6 @@ class Candlelight:
 
         if self.mk_Info.mk_DeviceVersion.sw_version_bcd < MIN_FIRMWARE:
             raise RuntimeError("Please upload the latest firmware to the device.")
-
-        assert self.mk_Info.mk_DeviceVersion.sw_version_bcd == MIN_FIRMWARE, "Update MIN_FIRMWARE in the code to the latest firmware version!"
 
         self.mi_OsLibrary.StartPipes()
         self.mb_InitDone = True
@@ -331,7 +329,7 @@ class Candlelight:
         k_Filter.Filter    = s32_Filter
         k_Filter.Mask      = s32_Mask
 
-        self._CtrlTransfer(eDirection.Out, eUsbRequest.ELM_ReqSetFilter, self.mu8_Channel, 
+        self._CtrlTransfer(eDirection.Out, eUsbRequest.EXT_ReqSetFilter, self.mu8_Channel, 
                            ctypes.byref(k_Filter), ctypes.sizeof(k_Filter))
 
     # STEP 5)  (optional)
@@ -354,7 +352,7 @@ class Candlelight:
             if b_Block: k_Filter.Operation = eFilterOperation.BridgeBlock_29 if b_29bit else eFilterOperation.BridgeBlock_11
             else:       k_Filter.Operation = eFilterOperation.BridgePass_29  if b_29bit else eFilterOperation.BridgePass_11
 
-        self._CtrlTransfer(eDirection.Out, eUsbRequest.ELM_ReqSetFilter, self.mu8_Channel, 
+        self._CtrlTransfer(eDirection.Out, eUsbRequest.EXT_ReqSetFilter, self.mu8_Channel, 
                            ctypes.byref(k_Filter), ctypes.sizeof(k_Filter))
 
     # --------------------------------------------------------------------
@@ -369,9 +367,9 @@ class Candlelight:
         k_Mode.flags = e_Flags
         k_Mode.mode  = eDeviceMode.ModeStart
 
-        k_Mode.flags |= eDeviceFlags.ELM_DevFlagProtocolElmue  # required for this demo!
-        if self.mk_Info.mk_Capability.feature & eDeviceFlags.ELM_DevFlagSendUsbBlobs:
-            k_Mode.flags |= eDeviceFlags.ELM_DevFlagSendUsbBlobs
+        k_Mode.flags |= eDeviceFlags.EXT_DevFlagProtocolExt  # required for this demo!
+        if self.mk_Info.mk_Capability.feature & eDeviceFlags.EXT_DevFlagSendUsbBlobs:
+            k_Mode.flags |= eDeviceFlags.EXT_DevFlagSendUsbBlobs
 
         self._CtrlTransfer(eDirection.Out, eUsbRequest.GS_ReqSetDeviceMode, self.mu8_Channel, 
                            ctypes.byref(k_Mode), ctypes.sizeof(k_Mode))  # turn off Tx LED
@@ -383,10 +381,10 @@ class Candlelight:
     def Reset(self) -> None:
         self.mb_Started = False
 
-        # IMPORTANT: Set flag eDeviceFlags.ELM_DevFlagProtocolElmue always to make sure that the device can send debug messages.
+        # IMPORTANT: Set flag eDeviceFlags.EXT_DevFlagProtocolExt always to make sure that the device can send debug messages.
         # Should there be a legacy device connected, it will ignore all flags sent with GS_ModeReset
         k_Mode = kDeviceMode()
-        k_Mode.flags = eDeviceFlags.ELM_DevFlagProtocolElmue
+        k_Mode.flags = eDeviceFlags.EXT_DevFlagProtocolExt
         k_Mode.mode  = eDeviceMode.ModeReset
         self._CtrlTransfer(eDirection.Out, eUsbRequest.GS_ReqSetDeviceMode, self.mu8_Channel, 
                            ctypes.byref(k_Mode), ctypes.sizeof(k_Mode))
@@ -434,7 +432,7 @@ class Candlelight:
         if len(k_Packets) > CAN_QUEUE_SIZE:
             raise ValueError("Too many Tx packets.")
             
-        if (self.mk_Info.mk_Capability.feature & eDeviceFlags.ELM_DevFlagSendUsbBlobs) == 0:
+        if (self.mk_Info.mk_Capability.feature & eDeviceFlags.EXT_DevFlagSendUsbBlobs) == 0:
             raise RuntimeError("Blobs are not supported by the firmware")
 
         k_Blob = kBlob()
@@ -539,7 +537,7 @@ class Candlelight:
         # append zero padding bytes
         k_Packet.mu8_Data = bytearray(k_Packet.mu8_Data.ljust(s32_PadLen, PAD_BYTE))
 
-        k_TxFrame = kTxFrameElmue()
+        k_TxFrame = kTxFrameExt()
         k_TxFrame.header.size     = ctypes.sizeof(k_TxFrame) + len(k_Packet.mu8_Data)
         k_TxFrame.header.msg_type = eMessageType.TxFrame
         k_TxFrame.can_id          = u32_ID
@@ -551,7 +549,7 @@ class Candlelight:
             raise ValueError("The Tx data is too long.")
 
         # The STM32G431 supports to store a unique 8 bit marker for each sent frame which is returned when the frame has been acknowledged.
-        # The firmware sends the marker back in kTxEchoElmue and we get the sent frame from mk_EchoFrames to display it to the user.
+        # The firmware sends the marker back in kTxEchoExt and we get the sent frame from mk_EchoFrames to display it to the user.
         # 255 markers are far more than enough because the processor has a Tx FIFO for 3 CAN packets and the firmware can store
         # additionally 64 waiting frames in the queue. When a Tx buffer overflow is reported any further SendPacket() is blocked.
         if self.mb_EnableTxEcho:
@@ -621,12 +619,12 @@ class Candlelight:
         # If the struct defines a timestamp that is not sent by the firmware --> fill it with zero bytes
         u8_ExtBytes = k_Data.mu8_RawBytes + bytearray(10)
              
-        if   k_Header.msg_type == eMessageType.RxFrame: k_Data.mk_RxFrame = kRxFrameElmue.from_buffer(u8_ExtBytes)
-        elif k_Header.msg_type == eMessageType.Error:   k_Data.mk_Error   = kErrorElmue  .from_buffer(u8_ExtBytes)
-        elif k_Header.msg_type == eMessageType.String:  k_Data.mk_String  = kStringElmue .from_buffer(u8_ExtBytes)
-        elif k_Header.msg_type == eMessageType.Busload: k_Data.mk_Busload = kBusloadElmue.from_buffer(u8_ExtBytes)
+        if   k_Header.msg_type == eMessageType.RxFrame: k_Data.mk_RxFrame = kRxFrameExt.from_buffer(u8_ExtBytes)
+        elif k_Header.msg_type == eMessageType.Error:   k_Data.mk_Error   = kErrorExt  .from_buffer(u8_ExtBytes)
+        elif k_Header.msg_type == eMessageType.String:  k_Data.mk_String  = kStringExt .from_buffer(u8_ExtBytes)
+        elif k_Header.msg_type == eMessageType.Busload: k_Data.mk_Busload = kBusloadExt.from_buffer(u8_ExtBytes)
         elif k_Header.msg_type == eMessageType.TxEcho:  
-            k_Data.mk_TxEcho      = kTxEchoElmue .from_buffer(u8_ExtBytes)
+            k_Data.mk_TxEcho      = kTxEchoExt .from_buffer(u8_ExtBytes)
             self.mu8_RxEchoMarker = k_Data.mk_TxEcho.marker
         return k_Data
 
@@ -645,7 +643,7 @@ class Candlelight:
         k_Packet.mb_BRS   =  k_Packet.mb_FDF and ((k_Frame.flags & eFrameFlags.BRS) != 0)
         k_Packet.mb_ESI   =  k_Packet.mb_FDF and ((k_Frame.flags & eFrameFlags.ESI) != 0)
         
-        s32_DataStart = ctypes.sizeof(kRxFrameElmue)
+        s32_DataStart = ctypes.sizeof(kRxFrameExt)
         if not self.mb_McuTimestamp:
             s32_DataStart -= 4 # data starts behind CAN ID
        
@@ -666,7 +664,7 @@ class Candlelight:
         
         k_String    = k_RecvData.mk_String
         u8_RawBytes = k_RecvData.mu8_RawBytes
-        s32_AsciiStart = ctypes.sizeof(kStringElmue)
+        s32_AsciiStart = ctypes.sizeof(kStringExt)
         return u8_RawBytes[s32_AsciiStart : k_String.header.size].decode("ascii", errors="replace")
 
     # ==========================================================================================
@@ -689,10 +687,10 @@ class Candlelight:
             raise RuntimeError("The adapter must be opened for the Candlelight interface.")
 
         u8_Interval = ctypes.c_uint8(s32_Interval)
-        self._CtrlTransfer(eDirection.Out, eUsbRequest.ELM_ReqSetBusLoadReport, self.mu8_Channel, 
+        self._CtrlTransfer(eDirection.Out, eUsbRequest.EXT_ReqSetBusLoadReport, self.mu8_Channel, 
                            ctypes.byref(u8_Interval), ctypes.sizeof(u8_Interval))
 
-    # Read the detailed documentation about pin BOOT0 on https://netcult.ch/elmue/CANable%20Firmware%20Update
+    # Read about pin BOOT0 in docs/adapters.md (The BOOT0 problem)
     # Enabling the pin needs not to be implemented here.
     # The pin is automatically enabled when entering DFU mode with EnterDfuMode()
     def DisableBootPin(self) -> None:
@@ -702,17 +700,17 @@ class Candlelight:
         k_PinStatus = kPinStatus()
         k_PinStatus.Operation = ePinOperation.Disable
         k_PinStatus.PinID     = ePinID.BOOT0
-        self._CtrlTransfer(eDirection.Out, eUsbRequest.ELM_ReqSetPinStatus, self.mu8_Channel, 
+        self._CtrlTransfer(eDirection.Out, eUsbRequest.EXT_ReqSetPinStatus, self.mu8_Channel, 
                            ctypes.byref(k_PinStatus), ctypes.sizeof(k_PinStatus))
 
-    # Read the detailed documentation about pin BOOT0 on https://netcult.ch/elmue/CANable%20Firmware%20Update
+    # Read about pin BOOT0 in docs/adapters.md (The BOOT0 problem)
     def IsBootPinEnabled(self) -> bool:
         if not self.mb_InitDone or self.mu8_Interface == FIRMW_UPDATE_INTERFACE:
             raise RuntimeError("The adapter must be opened for the Candlelight interface.")
 
         # The requested pin ID must be transmitted in SETUP.wValue because a USB IN request cannot otherwise transmit parameters to the firmware.
         u16_PinStatus = ctypes.c_uint16(0)
-        self._CtrlTransfer(eDirection.In, eUsbRequest.ELM_ReqGetPinStatus, ePinID.BOOT0, 
+        self._CtrlTransfer(eDirection.In, eUsbRequest.EXT_ReqGetPinStatus, ePinID.BOOT0, 
                            ctypes.byref(u16_PinStatus), ctypes.sizeof(u16_PinStatus))
 
         return (u16_PinStatus.value & ePinStatus.Enabled) > 0
@@ -725,7 +723,7 @@ class Candlelight:
 
         # If the user passes an inmutable byte array it must be copied to a new writable buffer for WinUSB.
         u8_Buffer = (ctypes.c_ubyte * len(u8_Data)).from_buffer(u8_Data)
-        self._CtrlTransfer(eDirection.Out, eUsbRequest.ELM_ReqWriteFlash, u8_Segment, 
+        self._CtrlTransfer(eDirection.Out, eUsbRequest.EXT_ReqWriteFlash, u8_Segment, 
                            u8_Buffer, len(u8_Data))
 
     # Read user data from the flash memory that was written before with WriteFlash()
@@ -735,7 +733,7 @@ class Candlelight:
             raise RuntimeError("The adapter must be opened for the Candlelight interface.")
 
         u8_Buffer = (ctypes.c_ubyte * 4096)()
-        s32_Read  = self._CtrlTransfer(eDirection.In, eUsbRequest.ELM_ReqReadFlash, u8_Segment, 
+        s32_Read  = self._CtrlTransfer(eDirection.In, eUsbRequest.EXT_ReqReadFlash, u8_Segment, 
                                        u8_Buffer, len(u8_Buffer))
         return bytearray(u8_Buffer[:s32_Read])
 
@@ -744,7 +742,7 @@ class Candlelight:
     # Send a SETUP request to the firmware
     # u32_DataSize must be the expected byte count to be received from the firmware or to be sent to the firmware.
     # u8_Request must be eUsbRequest for interface 0 and eDfuRequest for interface 1.
-    # This function can obtain the feedback from the ElmüSoft firmware, but works also with legacy firmware.
+    # This function can obtain the feedback from the CANable 2.5 firmware, but works also with legacy firmware.
     # returns the byte count that the USB SETUP request has returned
     # ATTENTION: p_Data must point to writable memory, otherwise ERROR_NOACCESS.
     # For IN transfers the received bytes from USB are written into the buffer that is passed as pointer in p_Data
@@ -761,7 +759,7 @@ class Candlelight:
         k_Setup = kSetup()
         k_Setup.bRequestType = eSetupRecip.Interface | e_Type | e_Dir
         k_Setup.bRequest     = u8_Request
-        k_Setup.wValue       = u16_Value          # Channel / PinID for ELM_ReqGetPinStatus
+        k_Setup.wValue       = u16_Value          # Channel / PinID for EXT_ReqGetPinStatus
         k_Setup.wIndex       = self.mu8_Interface # Destination interface (0,2,3 = Candlelight, 1 = Firmware Update)
         k_Setup.wLength      = u16_DataSize
 
@@ -780,7 +778,7 @@ class Candlelight:
             u8_Feedback = ctypes.c_uint8(0) # The feedback is a one byte response
             
             k_Setup.bRequestType = eSetupRecip.Interface | eSetupType.Vendor | eDirection.In
-            k_Setup.bRequest     = eUsbRequest.ELM_ReqGetLastError
+            k_Setup.bRequest     = eUsbRequest.EXT_ReqGetLastError
             k_Setup.wLength      = ctypes.sizeof(u8_Feedback)
 
             s32_FbkErr, s32_FbkBytes = self.mi_OsLibrary.ControlTransfer(k_Setup, ctypes.byref(u8_Feedback))
@@ -788,7 +786,7 @@ class Candlelight:
             # --------- Process Errors ------------
 
             # u8_Feedback is only valid if s32_FbkErr == NO_ERROR
-            # if a legacy board is connected it will not understand request ELM_ReqGetLastError 
+            # if a legacy board is connected it will not understand request EXT_ReqGetLastError 
             # --> Endpoint stalled --> s32_FbkErr = ERROR_GEN_FAILURE
             if s32_FbkErr == NO_ERROR and u8_Feedback.value != eFeedback.Success:
                 self._RaiseFeedbackError(eFeedback(u8_Feedback.value))
@@ -797,7 +795,7 @@ class Candlelight:
             OsLibrary.RaiseLastError(self.mi_OsLibrary, s32_CmdErr)
 
         # When reading flash memory the firmware will return less bytes than requested, this is not an error.
-        if e_Dir == eDirection.In and s32_CmdBytes < u16_DataSize and u8_Request != eUsbRequest.ELM_ReqReadFlash:
+        if e_Dir == eDirection.In and s32_CmdBytes < u16_DataSize and u8_Request != eUsbRequest.EXT_ReqReadFlash:
             raise RuntimeError("Invalid USB Rx data was received from the device")
 
         return s32_CmdBytes
@@ -971,7 +969,7 @@ class Candlelight:
     # Switch the Candlelight into firmware update mode.
     # This function requires that you have called EnumDevices(Interface = 1) before to get access to interface 1.
     # IMPORTANT:
-    # This will ONLY work if the Candlelight has the new CANable 2.5 firmware from ElmüSoft.
+    # This will ONLY work if the Candlelight has the CANable 2.5 firmware.
     # ALL legacy Candlelights have a sloppy firmware that does not respond to the Microsoft OS descriptor request for interface 1.
     # The consequence is that Windows cannot install the WinUSB driver for the Firmware Update interface and EnumDevices() will not find the device.
     # ATTENTION:
@@ -997,7 +995,7 @@ class Candlelight:
             
         # Here k_Status.State is either AppIdle or AppDetach or Error.
 
-        # returning AppDetach has been added by ElmüSoft to the firmware and means that the user must reconnect the USB cable.
+        # returning AppDetach has been added to the CANable 2.5 firmware and means that the user must reconnect the USB cable.
         # This happens only if the pin BOOT0 was disabled before calling EnterDfuMode()
         if k_Status.State == eDfuState.AppDetach:
             self._RaiseFeedbackError(eFeedback.ResetRequired) # The user must reconnect the USB cable now.

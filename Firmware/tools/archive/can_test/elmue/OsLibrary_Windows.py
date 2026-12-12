@@ -273,7 +273,7 @@ RX_FIFO_MAX_COUNT = 30
 GUID_CANDLELIGHT  = GUID(0xc15b4308, 0x04d3, 0x11e6, (wintypes.BYTE * 8)(0xb3, 0xea, 0x60, 0x57, 0x18, 0x9e, 0x64, 0x43))
 
 # Interface 1 "{c25b4308-04d3-11e6-b3ea-6057189e6443}"
-# This GUID can be used to switch the device into DFU mode. Requires the CANable 2.5 firmware from ElmüSoft.
+# This GUID can be used to switch the device into DFU mode. Requires the the CANable 2.5 firmware.
 GUID_FIRMW_UPDATE = GUID(0xc25b4308, 0x04d3, 0x11e6, (wintypes.BYTE * 8)(0xb3, 0xea, 0x60, 0x57, 0x18, 0x9e, 0x64, 0x43))
 
 # static instances
@@ -624,7 +624,7 @@ class OsLibrary:
     # =================================== Enumerate USB Devices ==================================
 
     # Returns device name, serial number and path like "\\?\USB#VID_1D50&PID_606F&MI_00#7&20E43BBC&0&0000#{c15b4308-04d3-11e6-b3ea-6057189e6443}"
-    # b_GetCandlelight = false -> this function enumerates the Firmware Update interfaces using GUID_FIRMW_UPDATE, but only if the device has the ElmüSoft firmware.
+    # b_GetCandlelight = false -> this function enumerates the Firmware Update interfaces using GUID_FIRMW_UPDATE, but only if the device has the CANable 2.5 firmware.
     # All legacy fimrware versions were buggy and unable to send the two Microsoft OS descriptors correctly, so the driver is not installed.
     def EnumDevices(self, b_GetCandlelight: bool) -> List[kUsbDevice]:
 

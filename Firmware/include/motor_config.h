@@ -77,6 +77,12 @@
 // colours are worked out this often and only sent when they change.
 #define RGB_LED_BRIGHTNESS          40
 #define RGB_LED_UPDATE_MS           20
+// The LEDs following the notes (CMD_SOUND with SOUND_LIGHTS): a note dims to about a
+// third over DECAY, fades to dark over FADE after it ends, and the LEDs show the
+// status again HOLD after the last note.
+#define RGB_LED_MUSIC_DECAY_MS      400
+#define RGB_LED_MUSIC_FADE_MS       150
+#define RGB_LED_MUSIC_HOLD_MS       1000
 
 // Motor phase current limit, in Amps (default; `set ilimit`). The most it
 // can be set to is 90 % of the current sense range (2.75 A on the

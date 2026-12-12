@@ -120,7 +120,7 @@ class kSetup(ctypes.Structure):
     _fields_ = [
         ("bRequestType", ctypes.c_uint8),  # eSetupRecip | eSetupType | eDirection
         ("bRequest",     ctypes.c_uint8),  # GS_ReqGetCapabilities,... / DFU_RequDetach, DFU_RequGetStatus,...
-        ("wValue",       ctypes.c_uint16), # CAN Channel / ePinID for ELM_ReqGetPinStatus
+        ("wValue",       ctypes.c_uint16), # CAN Channel / ePinID for EXT_ReqGetPinStatus
         ("wIndex",       ctypes.c_uint16), # Interface number (0 = Candlelight, 1 = DFU)
         ("wLength",      ctypes.c_uint16), # Byte count
     ]
@@ -211,7 +211,7 @@ class kDevInfo:
     
         # the following members are set in Open() in Candlelight.py
         self.mu8_Channel      = 0                    # CAN channel 0,1,2
-        self.mb_IsElmueSoft   = False                # The adapter supports the ElmüSoft protocol
+        self.mb_IsExtended   = False                # The adapter supports the extended protocol
         self.mb_SupportsFD    = False                # The adapter supports CAN FD
         self.mk_Capability    = kCapabilityClassic() # see Candlelight_def.py
         self.mk_CapabilityFD  = kCapabilityFD()      # see Candlelight_def.py

@@ -13,6 +13,7 @@
 #include "hw/rgb_led.h"
 #include "motor_config.h"
 #include "motor_control.h"
+#include "sound.h"
 
 namespace {
 
@@ -52,6 +53,8 @@ Rgb statusColour(uint32_t t) {
         default: break;
     }
     if (Cogging::calibrating() || MotorId::running()) return breathe(MAGENTA, t, 1000); // anti-cogging calibration / motor ID
+    Rgb music;
+    if (Sound::lights(t, music.r, music.g, music.b)) return music;          // following the notes (SOUND_LIGHTS)
     switch (driverState()) {
         case DRIVER_STATE_RUNNING:
             // amber: running, but the host has stopped sending currents (0 A applied)
@@ -68,6 +71,7 @@ Rgb statusColour(uint32_t t) {
 }
 
 uint32_t lastUpdate = 0;
+uint32_t lastNote = 0;       // Sound::lightSerial() at the last update
 uint32_t testStart = 0;
 bool testing = false;
 bool holding = false;
@@ -85,8 +89,11 @@ namespace RgbStatus {
 void update() {
     if (!RgbLed::available()) return;
     const uint32_t t = millis();
-    if (t - lastUpdate >= RGB_LED_UPDATE_MS) {
+    // A new note updates at once, so the LEDs light with the sound.
+    const uint32_t note = Sound::lightSerial();
+    if (t - lastUpdate >= RGB_LED_UPDATE_MS || note != lastNote) {
         lastUpdate = t;
+        lastNote = note;
         if (testing) {
             const uint32_t step = (t - testStart) / TEST_STEP_MS;
             if (step >= 4) {
