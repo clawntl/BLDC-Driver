@@ -115,6 +115,7 @@ The console runs at 115200 baud. Lines end in LF or CR, and commands are case-in
 | `cog refine [kp kd speed]` | Measure again with the table applied and add what is left |
 | `cog abort` / `cog clear` | Stop a calibration / forget the table |
 | `cog dump` | Print the table (and the last calibration's forward and backward curves) as CSV. Over CAN: `COG_READ` / `COG_INFO` |
+| `tone <Hz> [ms] [vol%] [square] [q]` | Play a note through the motor (FOC running; defaults 500 ms, 50 %, sine, d axis; `q`: on the q axis, louder). `tone stop` silences it. See [Sound](#sound-firmware-113) |
 | `save` | Stop the motor, write settings to flash, verify and reboot |
 | `revert` | Discard unsaved changes |
 | `start` | Start FOC from the console (bench use; normally sent over CAN) |
@@ -261,6 +262,20 @@ Motor ID: done
 - **Failures** are reported with a reason: no current (motor not connected?), inconsistent readings (current sense?), the encoder saw no movement (rotor blocked?), the rotor didn't follow the field evenly (load on the wheel?), test speed not reached, or over 1.5 × the current limit.
 - **Updating from 1.10.** A board updated from an older firmware keeps its settings, with the motor at the GM3506 defaults: it behaves as before.
 - Known motors and their measured values: [docs/motors.md](motors.md).
+
+### Sound (firmware 1.13)
+
+A board can play notes through its motor while FOC runs. The note is an audio-frequency voltage added after the current loop's PI (SimpleFOC's `feed_forward_voltage`). The current loop is tuned to about 80 Hz and hardly reacts at audio frequencies.
+
+- **d axis (default for `tone`):** no torque. Only the windings vibrate, so it's quiet.
+- **q axis (`CMD_SOUND` wave `| 0x10`, `tone … q`):** a small torque at the note's frequency. It shakes the whole wheel, which makes it louder. It averages out, so the wheel doesn't turn. On a balancing robot it adds a little vibration that the IMU may see.
+- **Volume:** 100 % is 4 V (`SOUND_MAX_VOLTS` in `src/sound.h`), and never more than the current limit × phase resistance. On the SBR Mk2 (GM3506, 11.4 V), the q axis at 30 % was loud enough and full volume shook too much. Long loud tunes warm the motor.
+- **Timing:** one note at a time, replacing the one before. Each note ends by itself, with 2 ms attack and 6 ms release ramps, so notes don't click. The host does the timing (one CAN frame per note), so the boards of a robot play together.
+- **Not played:** without FOC running, or during an anti-cogging calibration. A note is also silenced when FOC stops.
+- **Cost:** silent, one flag test per FOC loop (no measurable change). Playing, about 1 µs per loop: on a MiniFOC Mk2, 15.15 kHz silent and 14.93 kHz while a note plays.
+- **Build switch:** `-D SOUND=0` leaves it out, saving about 1.4 KB of flash. `CMD_SOUND` is then NACKed, `CAP_SOUND` is clear, and `tone` says it isn't built.
+
+To play tunes or MIDI files over CAN, see [`tools/sound`](../Firmware/tools/sound/README.md): `music_gui.py` (a window with play, pause and seek) and `play_notes.py` (command line).
 
 ## Runtime behaviour
 
@@ -446,6 +461,7 @@ The host tools need no changes: they show the model name and use the capability 
 | `src/cogging.*` | Anti-cogging: calibration, the table (stored after the settings) and the compensation |
 | `src/battery.*` | Battery thresholds per type, the battery state and flags (the threshold logic is checked by `static_assert`s at build time) |
 | `src/rgb_status.*` | What the RGB LEDs show, and `led test` |
+| `src/sound.*` | Notes played through the motor (`CMD_SOUND`, `tone`) |
 | `src/serial_console.*` | Non-blocking USB serial command console |
 | `src/hw/` | Part interfaces (`encoder.h`, `current_sense.h`, `supply.h`, `rgb_led.h`), the shared DRV8316 setup, `board_info` (capabilities, model) and the supply code every sensor shares |
 | `src/parts/` | One file per part, compiled in when the board header selects it |

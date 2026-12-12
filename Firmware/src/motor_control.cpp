@@ -19,6 +19,7 @@
 #include "board_settings.h"
 #include "cogging.h"
 #include "motor_id.h"
+#include "sound.h"
 
 static SPIClass SPI_1(SPI1_MOSI, SPI1_MISO, SPI1_SCK);
 
@@ -29,6 +30,9 @@ static SPIClass SPI_1(SPI1_MOSI, SPI1_MISO, SPI1_SCK);
 class FastInitBLDCMotor : public BLDCMotor {
 public:
     using BLDCMotor::BLDCMotor;
+
+    // When the last loopFOC() started (its own _micros() reading).
+    uint32_t loopTimestampUs() const { return last_loopfoc_timestamp_us; }
 
     int init() override {
         if (!driver || !driver->initialized) {
@@ -429,6 +433,19 @@ void motorControlLoop() {
     checkCommandTimeout();
     trackSupplyVoltage();
 
+#if SOUND
+    // A note (sound.h) as a d-axis voltage, timed by the last loopFOC()'s
+    // timestamp; none during an anti-cogging calibration. Silent: one test.
+    if (Sound::active()) {
+        if (Cogging::calibrating()) Sound::stop();
+        const float v = Sound::voltage(fastMotor.loopTimestampUs());
+        motor.feed_forward_voltage.d = Sound::onQAxis() ? 0.0f : v;
+        motor.feed_forward_voltage.q = Sound::onQAxis() ? v : 0.0f;
+    } else {
+        motor.feed_forward_voltage.d = 0.0f;
+        motor.feed_forward_voltage.q = 0.0f;
+    }
+#endif
     motor.loopFOC();
     // The host's current plus the anti-cogging compensation (when on), or
     // during an anti-cogging calibration that calibration's own current.
@@ -450,6 +467,9 @@ void motorControlLoop() {
 
 void stopMotor() {
     Cogging::abort(Cogging::Failure::NotRunning);
+    Sound::stop();
+    motor.feed_forward_voltage.d = 0;
+    motor.feed_forward_voltage.q = 0;
     motor.disable();
     foc_running = false;
     target_current = 0;

@@ -41,12 +41,13 @@
 // 11 = firmware update over CAN: CMD_FW_UPDATE, the CAN bootloader (BL_*,
 //     DRIVER_STATE_BOOTLOADER), CAP_CAN_UPDATE, the bootloader version in
 //     CMD_GET_INFO and the board ID in CMD_GET_BOARD_INFO page 0.
-#define CAN_PROTOCOL_VERSION 11
+// 12 = notes played through the motor: CMD_SOUND, CAP_SOUND.
+#define CAN_PROTOCOL_VERSION 12
 
 // Firmware version, reported by CMD_GET_INFO and the serial `config` command.
 #define FIRMWARE_VERSION_MAJOR 1
-#define FIRMWARE_VERSION_MINOR 12
-#define FIRMWARE_VERSION_PATCH 1
+#define FIRMWARE_VERSION_MINOR 13
+#define FIRMWARE_VERSION_PATCH 0
 
 // Scale of the d current in CMD_SHAFT_VELOCITY: 16 mA per count, +-2.03 A.
 #define D_CURRENT_LSB_MA 16
@@ -197,6 +198,23 @@ enum CAN_CMD : uint8_t {
     // USB, see CAP_CAN_UPDATE).
     CMD_FW_UPDATE = 0x2B,
 
+    // Sound (protocol 12, CAP_SOUND): notes played through the motor, as an
+    // audio-frequency voltage on the d axis (no torque), or with SOUND_Q_AXIS
+    // on the q axis (a small torque that averages out: louder, the whole
+    // wheel shakes). See src/sound.h.
+    //   SOUND_NOTE: [0x2C][1][frequency, 0.1 Hz units, uint16 BE][duration ms, uint16 BE]
+    //               [volume %, 0-100][SoundWave | SOUND_Q_AXIS]
+    //     Plays the note now, replacing the one playing; it ends by itself
+    //     after its duration. Frequency 0 = a rest (silence, ends the note
+    //     playing); otherwise 20-5000 Hz. One voice per board: the host times
+    //     the notes, so several boards play together.
+    //   SOUND_STOP: [0x2C][0] -> silence at once.
+    // Reply: [0x2C][op][status]: CONFIG_ERR_BAD_VALUE (frequency, volume or
+    // wave out of range, or a short frame), CONFIG_ERR_NOT_RUNNING (FOC not
+    // running), CONFIG_ERR_BUSY (anti-cogging calibration running). A build
+    // without sound (-D SOUND=0) NACKs it.
+    CMD_SOUND = 0x2C,
+
     // ---- CAN bootloader (protocol 11) --------------------------------------
     // Answered only by the bootloader (the firmware NACKs them), on the same
     // command / telemetry IDs as the firmware, in the format of the host's
@@ -296,6 +314,17 @@ enum CalibrationOp : uint8_t {
     CAL_CLEAR = 2,
 };
 
+// CMD_SOUND operations and waveforms (Sound:: in src/sound.h).
+enum SoundOp : uint8_t {
+    SOUND_STOP = 0,
+    SOUND_NOTE = 1,
+};
+enum SoundWave : uint8_t {
+    SOUND_WAVE_SINE   = 0, // soft
+    SOUND_WAVE_SQUARE = 1, // louder, buzzy (chiptune)
+};
+#define SOUND_Q_AXIS 0x10      // added to the wave byte: play on the q axis
+
 // Status byte in configuration replies.
 enum ConfigStatus : uint8_t {
     CONFIG_OK               = 0,
@@ -303,8 +332,9 @@ enum ConfigStatus : uint8_t {
     CONFIG_ERR_BAD_VALUE    = 2, // value out of range
     CONFIG_ERR_NOT_ALIGNED  = 3, // CAL_STORE without a fresh alignment this boot
     CONFIG_ERR_FLASH        = 4, // the firmware image overlaps the settings page
-    CONFIG_ERR_NOT_RUNNING  = 5, // needs FOC running (CMD_COGGING calibrate / refine)
-    CONFIG_ERR_BUSY         = 6, // MID_START: FOC started since boot, or identification running
+    CONFIG_ERR_NOT_RUNNING  = 5, // needs FOC running (CMD_COGGING calibrate / refine, CMD_SOUND)
+    CONFIG_ERR_BUSY         = 6, // MID_START: FOC started since boot, or identification running;
+                                 // CMD_SOUND: anti-cogging calibration running
 };
 
 // CMD_MOTOR_ID operations, steps and failures (MotorId:: in motor_id.h).
@@ -395,6 +425,7 @@ enum BoardCapability : uint32_t {
     CAP_MEASURES_INPUT_CURRENT  = 1u << 1, // heartbeat bytes 5-6: input current in mA
     CAP_CAN_FD                  = 1u << 2, // answers CAN FD (+ bit-rate switch, 5 Mbit/s data) in kind
     CAP_CAN_UPDATE              = 1u << 3, // has the CAN bootloader: CMD_FW_UPDATE works (protocol 11)
+    CAP_SOUND                   = 1u << 4, // plays notes through the motor: CMD_SOUND (protocol 12)
 };
 
 enum DriverState : uint8_t {

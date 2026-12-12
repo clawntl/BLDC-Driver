@@ -32,6 +32,7 @@ Each board page covers its features, pin mapping, connectors, jumpers and manufa
 - **Anti-cogging**: measures the motor's cogging once and cancels it.
 - **Battery monitoring** (cell count and chemistry): low / critical flags in the heartbeat, no start on an empty pack. Off by default, and can be set to "DC supply" for boards powered from a DC rail.
 - **Safety**: command timeout, watchdog, DRV8316 fault reporting, CAN bus-off recovery.
+- **Sound**: the motors play notes and tunes (MIDI files too), one voice per board, sent over CAN.
 - **Firmware updates over CAN** (classic or FD) through a small CAN bootloader, from CAN Bench or the robot's controller, so the boards don't need a USB cable once they're installed. An update that loses power halfway can simply be run again.
 - A **bench-test firmware** (`motor_test`) that brings up a new board or motor step by step.
 
@@ -45,6 +46,7 @@ Each board page covers its features, pin mapping, connectors, jumpers and manufa
 | [`Firmware/boards/<board>/`](Firmware/boards) | Each board's pins, parts and build environments |
 | [`Firmware/tools/can-bench/`](Firmware/tools/can-bench) | Device profile for [CAN Bench](https://github.com/clawntl/can-bench), the PC tool that drives, tests and configures boards over CAN |
 | [`Firmware/tools/provisioning/`](Firmware/tools/provisioning) | Scripts that set up and test a new robot's boards over CAN, the bench power supply control and a USB console helper |
+| [`Firmware/tools/sound/`](Firmware/tools/sound) | Plays tunes and MIDI files through the motors over CAN: a window with play, pause and seek, and a command-line player |
 | [`Firmware/tools/archive/`](Firmware/tools/archive) | The earlier Python CAN test tools (protocol 4, no longer updated) |
 | [`docs/`](docs) | Documentation (see below) |
 
