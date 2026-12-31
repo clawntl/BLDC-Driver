@@ -37,7 +37,7 @@ python provision.py [--robot NAME] [--nodes N ...] [--cells 2-5] [--battery TYPE
 | `--invert` | not given | Nodes to set to inverted; every other node is set to normal. Not given: direction unchanged. Given with no nodes: all normal |
 | `--firmware` | none | Update images (`<env>-<version>.bin`, not `-full`) to install over CAN. Each board takes the image whose board ID matches. Adds the `firmware` step |
 | `--steps` | all but `firmware` | Comma-separated: `check,firmware,battery,direction,identify,align,cogging,test,verify`. They always run in that order |
-| `--can-bench` | auto | Path to `can-bench`. Otherwise `CAN_BENCH`, then `PATH`, then `%LOCALAPPDATA%\Programs\CAN Bench`, `%ProgramFiles%\CAN Bench`, `/Applications/CAN Bench.app` |
+| `--can-bench` | auto | Path to `can-bench`. Otherwise `CAN_BENCH`, then `PATH`, then `%LOCALAPPDATA%\Programs` and `%ProgramFiles%`, there in `TidyCAN` or `CAN Bench`. TidyCAN is the new name of CAN Bench and is found first. Then `/Applications/CAN Bench.app` |
 | `--profile` | `../can-bench/bldc-driver.toml` | CAN Bench profile |
 | `--no-psu` | off | Don't touch the bench supply |
 | `--keep-power` | off | Leave the supply on at the end (by default it is switched off if the script switched it on) |
