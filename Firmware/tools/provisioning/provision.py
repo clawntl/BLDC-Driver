@@ -37,11 +37,14 @@ class Failed(Exception):
 
 # ---------------------------------------------------------------- CAN Bench
 def find_can_bench(given):
-    cands = [given, os.environ.get("CAN_BENCH"), shutil.which("can-bench")]
-    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("ProgramFiles")):
-        if base:
-            cands.append(os.path.join(base, "Programs", "CAN Bench", "can-bench.exe"))
-            cands.append(os.path.join(base, "CAN Bench", "can-bench.exe"))
+    """CAN Bench is called TidyCAN after v0.3.9. An update keeps the folder with the old name."""
+    cands = [given, os.environ.get("CAN_BENCH"), shutil.which("tidycan"), shutil.which("can-bench")]
+    for exe in ("tidycan.exe", "can-bench.exe"):
+        for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("ProgramFiles")):
+            for folder in ("TidyCAN", "CAN Bench"):
+                if base:
+                    cands.append(os.path.join(base, "Programs", folder, exe))
+                    cands.append(os.path.join(base, folder, exe))
     cands.append("/Applications/CAN Bench.app/Contents/MacOS/can-bench")
     for c in cands:
         if c and os.path.isfile(c):
